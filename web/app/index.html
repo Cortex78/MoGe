@@ -135,7 +135,7 @@ footer{margin:36px auto 0;padding:18px 20px 40px;border-top:1px solid var(--line
 <section class="wrap controls">
   <div class="card">
     <h2>Model</h2>
-    <p id="m-info">Not loaded yet: a one-time download of 397 MB (8-bit weights plus the onnxruntime WebAssembly engine), which your browser keeps afterwards when it can.</p>
+    <p id="m-info">Not loaded yet: a one-time download of about 540 MB (8-bit weights plus the onnxruntime WebAssembly engine). Your browser keeps the weights afterwards when it can.</p>
     <div class="row">
       <select id="ep" aria-label="Backend">
         <option value="auto">Auto: WebGPU if available</option>
@@ -202,8 +202,6 @@ footer{margin:36px auto 0;padding:18px 20px 40px;border-top:1px solid var(--line
 </footer>
 
 <script type="module">
-import * as THREE from 'three';
-import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { tokenGrid, depthEdges } from './moge3.js';
 {
 const $ = (id) => document.getElementById(id);
@@ -416,20 +414,23 @@ function pointer(t, text) {
 }
 new ResizeObserver(() => drawScale()).observe($('bar'));
 
-// ---------- 3D view
-let renderer = null, cam = null, controls = null, scene = null, mesh = null;
-try {
+// ---------- 3D view (three.js loads on the side: the other views and the model work without it)
+let THREE = null, renderer = null, cam = null, controls = null, scene = null, mesh = null, view3d = 'loading';
+function fit3d() {
+  const st = $('stage');
+  if (renderer) { renderer.setSize(st.clientWidth, st.clientHeight, false); cam.aspect = st.clientWidth / Math.max(st.clientHeight, 1); cam.updateProjectionMatrix(); draw3d(); }
+}
+Promise.all([import('three'), import('three/addons/controls/OrbitControls.js')]).then(([T, O]) => {
+  THREE = T;
   renderer = new THREE.WebGLRenderer({ canvas: $('gl'), antialias: true, alpha: true });
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
   scene = new THREE.Scene();
   cam = new THREE.PerspectiveCamera(50, 1, 0.01, 5000);
-  controls = new OrbitControls(cam, renderer.domElement);
+  controls = new O.OrbitControls(cam, renderer.domElement);
   controls.addEventListener('change', () => draw3d());
-} catch (e) { renderer = null; }
-const stageRO = new ResizeObserver(() => {
-  const st = $('stage');
-  if (renderer) { renderer.setSize(st.clientWidth, st.clientHeight, false); cam.aspect = st.clientWidth / Math.max(st.clientHeight, 1); cam.updateProjectionMatrix(); draw3d(); }
-});
+  view3d = 'ok';
+}).catch(() => { renderer = null; view3d = 'failed'; }).finally(() => { fit3d(); if (S.R) { resetCam(); show(); } });
+const stageRO = new ResizeObserver(fit3d);
 stageRO.observe($('stage'));
 function draw3d() { if (renderer && S.tab === '3d') renderer.render(scene, cam); }
 function resetCam(photo = false) {
@@ -468,12 +469,12 @@ function build3d() {
 function show() {
   const three = S.tab === '3d';
   $('gl').hidden = !three; flat.hidden = three; ov.hidden = three;
-  $('hint').textContent = three && !renderer ? 'WebGL is unavailable here, so the 3D view is off; the other tabs still work' : HINTS[S.tab];
+  $('hint').textContent = three && !renderer ? (view3d === 'loading' ? 'Loading the 3D viewer…' : 'The 3D view could not start here (no WebGL, or three.js did not load); the other tabs still work') : HINTS[S.tab];
   if (S.tab === 'refine' && S.step === 0) $('hint').textContent = 'Pick a refinement pass above None to see what the refiner changed';
   $('reset').hidden = $('camview').hidden = $('edges-l').hidden = !three;
   if (!S.R) return;
   readout();
-  if (three) { build3d(); draw3d(); } else draw2d();
+  if (three) { if (renderer) { build3d(); draw3d(); } } else draw2d();
   drawScale(); pointer(null);
 }
 
@@ -582,8 +583,9 @@ if (!('gpu' in navigator)) $('ep').options[0].textContent = 'Auto: no WebGPU her
 // ---------- sample shown at load
 (async () => {
   try {
-    const [bin, jpg] = await Promise.all([fetch('sample/office.bin').then((r) => r.arrayBuffer()), fetch('sample/office.jpg').then((r) => r.blob())]);
-    const raw = await new Response(new Blob([bin]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+    const [b64, jpg] = await Promise.all([fetch('sample/office.txt').then((r) => r.text()), fetch('sample/office.jpg').then((r) => r.blob())]);
+    const gz = Uint8Array.from(atob(b64.trim()), (c) => c.charCodeAt(0));
+    const raw = await new Response(new Blob([gz]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
     const hl = new DataView(raw).getUint32(4, true), h = JSON.parse(new TextDecoder().decode(new Uint8Array(raw, 8, hl)));
     const n = h.W * h.H; let o = 8 + hl;
     const f16 = new Uint16Array(raw, o, n * (h.steps + 1)); o += 2 * n * (h.steps + 1);

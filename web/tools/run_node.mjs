@@ -1,9 +1,9 @@
 // Run the browser pipeline (web/app/moge3.js + onnxruntime-web, WASM backend) under Node.
-// Writes a gzip'd sample result that the page shows before the model is loaded.
+// Writes the sample result the page shows before the model is loaded (gzip, then base64).
 //
 //   python -c "from PIL import Image; im=Image.open('example_images/02_Office.jpg').convert('RGB'); im.thumbnail((800,800), Image.BICUBIC); open('/tmp/office.rgb','wb').write(im.tobytes()); print(im.size)"
 //   node web/tools/run_node.mjs --ort <onnxruntime-web>/dist/ort.node.min.mjs --dist /home/user/build/dist \
-//        --rgb /tmp/office.rgb --width 800 --height 532 --tokens 1200 --out /home/user/build/site/sample/office.bin
+//        --rgb /tmp/office.rgb --width 800 --height 532 --tokens 1200 --out /home/user/build/site/sample/office.txt
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -60,5 +60,6 @@ const pre = Buffer.alloc(8);
 pre.write('MG3S', 0); pre.writeUInt32LE(hj.length, 4);
 const blob = Buffer.concat([pre, hj, Buffer.from(f16.buffer), Buffer.from(mask.buffer), Buffer.from(nrm.buffer)]);
 fs.mkdirSync(path.dirname(args.out), { recursive: true });
-fs.writeFileSync(args.out, zlib.gzipSync(blob, { level: 9 }));
+// base64 text of the gzip stream: the artifact host serves text, not raw binaries
+fs.writeFileSync(args.out, zlib.gzipSync(blob, { level: 9 }).toString('base64'));
 console.log('wrote', args.out, (fs.statSync(args.out).size / 1024).toFixed(0), 'KiB (raw', (blob.length / 1024).toFixed(0), 'KiB)');

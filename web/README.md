@@ -20,9 +20,23 @@ child / parent tables. The tables are built in JS from the current log-depth map
 before each pass, so the ONNX graph has no data-dependent control flow.
 
 Weights are shipped as int8 with one fp16 scale per 64 values (`q8`; MatMul
-weights are grouped along K, `q8t`), small tensors as fp16: 370 MB instead of
-1.48 GB. The page expands them to fp32 and hands them to onnxruntime as external
-data, one graph at a time.
+weights are grouped along K, the input axis), small tensors as fp16: 370 MB instead
+of 1.48 GB. The page expands them to fp32 and hands them to onnxruntime as external
+data, one graph at a time. `pack_weights.py --q4 sym|asym` can store the ViT-L
+linear layers in 4 bits (222-231 MB), but that costs 3-6% in depth and 2 degrees in
+normals (the metric scale drifts most), so the page uses 8 bits.
+
+Before downloading, the worker runs a two-element probe model through onnxruntime,
+so a browser that blocks WebAssembly or WebGPU fails in seconds, not after 540 MB.
+
+## Hosting
+
+`build_site.sh` writes a static folder; serve it over HTTPS or from localhost.
+Weights, graphs and the sample result are base64 text (`site_chunks.py`) because
+some hosts, the claude.ai artifact host among them, refuse raw binary files; the
+worker decodes the base64 as it streams in. That host also caps one version at
+256 MiB, so the 17 weight chunks are uploaded as artifact assets (up to 1 GiB) and
+`site_chunks.py --assets` records their ids; the worker then fetches `/_blob/<id>`.
 
 ## Accuracy (office example, 1,200 tokens, 672 x 448 output)
 
@@ -51,7 +65,7 @@ python web/tools/pack_weights.py --onnx /home/user/build/onnx --out /home/user/b
 python web/tools/pipeline_py.py --image example_images/02_Office.jpg --weights packed --out /home/user/build/py_office_packed.npz
 # sample result shown before the model loads (runs moge3.js under Node), then the static site
 node web/tools/run_node.mjs --ort <onnxruntime-web>/dist/ort.node.min.mjs --dist /home/user/build/dist \
-     --rgb office.rgb --width 800 --height 532 --tokens 1200 --out /home/user/build/site/sample/office.bin
+     --rgb office.rgb --width 800 --height 532 --tokens 1200 --out /home/user/build/site/sample/office.txt
 web/tools/build_site.sh /home/user/build/dist <onnxruntime-web>/dist /home/user/build/site
 ```
 

@@ -45,7 +45,7 @@ def load_sessions(kind: str, dist: str, onnx_dir: str):
         man = json.loads(Path(dist, "manifest.json").read_text())
         pos = [t for t in man["tensors"] if t["model"] == "pos_embed"][0]
         packed = read_packed(dist, man)
-        return sess, decode("f32", packed[pos["packed"]:pos["packed"] + pos["bytes"]], pos["numel"]).reshape(pos["shape"])
+        return sess, dec(pos, packed).reshape(pos["shape"])
     man = json.loads(Path(dist, "manifest.json").read_text())
     packed = read_packed(dist, man)
     tmp = Path(tempfile.mkdtemp(prefix="moge3_"))
@@ -54,13 +54,17 @@ def load_sessions(kind: str, dist: str, onnx_dir: str):
         buf = np.zeros(m["bytes"] // 4, np.float32)
         for t in man["tensors"]:
             if t["model"] == key:
-                buf[t["offset"] // 4:t["offset"] // 4 + t["numel"]] = decode(t["enc"], packed[t["packed"]:t["packed"] + t["bytes"]], t["numel"], t.get("shape"))
+                buf[t["offset"] // 4:t["offset"] // 4 + t["numel"]] = dec(t, packed)
         buf.tofile(tmp / m["data"])
         os.symlink(Path(dist, m["graph"]).resolve(), tmp / m["graph"])
         sess[key] = ort.InferenceSession(str(tmp / m["graph"]), opts, providers=["CPUExecutionProvider"])
     pos = [t for t in man["tensors"] if t["model"] == "pos_embed"][0]
-    pos_embed = decode("f32", packed[pos["packed"]:pos["packed"] + pos["bytes"]], pos["numel"]).reshape(pos["shape"])
+    pos_embed = dec(pos, packed).reshape(pos["shape"])
     return sess, pos_embed
+
+
+def dec(t, packed):
+    return decode(t["enc"], packed[t["packed"]:t["packed"] + t["bytes"]], t["numel"], t.get("shape"), t.get("group", 64), t.get("tr", False))
 
 
 def read_packed(dist, man):

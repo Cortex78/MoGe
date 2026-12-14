@@ -25,43 +25,38 @@ function halfTable() {
 }
 
 /** Decode one packed tensor (see web/tools/pack_weights.py) into out[at .. at + numel). */
-export function decodeTensor(t, packed, out, at, group = 64) {
+export function decodeTensor(t, packed, out, at, defaultGroup = 64) {
   const n = t.numel, p = t.packed;
-  if (t.enc === 'f32') {
-    const tmp = new Float32Array(packed.slice(p, p + 4 * n).buffer);
-    out.set(tmp, at);
-    return;
-  }
+  let enc = t.enc, tr = !!t.tr;
+  if (enc === 'q8t') { enc = 'q8'; tr = true; }  // format 1
+  if (enc === 'f32') { out.set(new Float32Array(packed.slice(p, p + 4 * n).buffer), at); return; }
   const H = halfTable();
-  if (t.enc === 'f16') {
+  if (enc === 'f16') {
     const h = new Uint16Array(packed.buffer, packed.byteOffset + p, n);
     for (let i = 0; i < n; i++) out[at + i] = H[h[i]];
     return;
   }
-  const ng = Math.ceil(n / group);
+  const group = t.group || defaultGroup, ng = Math.ceil(n / group);
   const sc = new Uint16Array(packed.buffer, packed.byteOffset + p, ng);
-  const q = new Int8Array(packed.buffer, packed.byteOffset + p + 2 * ng, ng * group);
-  if (t.enc === 'q8') {
-    for (let g = 0; g < ng; g++) {
-      const s = H[sc[g]], o = g * group, end = Math.min(o + group, n);
-      for (let i = o; i < end; i++) out[at + i] = F(q[i] * s);
-    }
-    return;
+  let value;  // value(i): i-th stored element (in stored order)
+  if (enc === 'q8') {
+    const q = new Int8Array(packed.buffer, packed.byteOffset + p + 2 * ng, ng * group);
+    value = (i) => F(q[i] * H[sc[(i / group) | 0]]);
+  } else if (enc === 'q4s' || enc === 'q4a') {
+    const asym = enc === 'q4a', mn = asym ? new Uint16Array(packed.buffer, packed.byteOffset + p + 2 * ng, ng) : null;
+    const q = new Uint8Array(packed.buffer, packed.byteOffset + p + (asym ? 4 : 2) * ng, (ng * group) >> 1);
+    value = (i) => {
+      const g = (i / group) | 0, v = (q[i >> 1] >> ((i & 1) << 2)) & 15;
+      return asym ? F(F(v * H[sc[g]]) + H[mn[g]]) : F((v - 8) * H[sc[g]]);
+    };
+  } else throw new Error('unknown encoding ' + enc);
+  if (!tr) { for (let i = 0; i < n; i++) out[at + i] = value(i); return; }
+  // stored as (..., N, K) with groups along K; write back as (..., K, N)
+  const K = t.shape[t.shape.length - 2], N = t.shape[t.shape.length - 1], KN = K * N;
+  for (let b = 0; b < n; b += KN) for (let nn = 0; nn < N; nn++) {
+    const src = b + nn * K;
+    for (let k = 0; k < K; k++) out[at + b + k * N + nn] = value(src + k);
   }
-  if (t.enc === 'q8t') {  // stored as (..., N, K) groups along K; write back as (..., K, N)
-    const K = t.shape[t.shape.length - 2], N = t.shape[t.shape.length - 1], KN = K * N;
-    for (let b = 0; b < n; b += KN) {
-      for (let nn = 0; nn < N; nn++) {
-        const src = b + nn * K;
-        for (let k = 0; k < K; k++) {
-          const i = src + k;
-          out[at + b + k * N + nn] = F(q[i] * H[sc[i >> 6]]);
-        }
-      }
-    }
-    return;
-  }
-  throw new Error('unknown encoding ' + t.enc);
 }
 
 /** fp32 external-data buffer of one graph ('dense' | 'refiner'), or the positional embedding ('pos_embed'). */
