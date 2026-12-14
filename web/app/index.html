@@ -57,6 +57,8 @@ body.over #drop{display:grid}
 .brand b{font:500 18px/1 var(--sans);letter-spacing:-.01em}
 .brand span{font:500 10.5px/1 var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--ink3)}
 .top .sp{flex:1}
+#fs{padding:6px 10px}
+#fs svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:square;flex:none}
 #badge{max-width:30ch;overflow:hidden;text-overflow:ellipsis}
 
 /* ENSIO controls */
@@ -191,6 +193,8 @@ td.n,th.n{text-align:right;white-space:nowrap;font-family:var(--mono);font-size:
 /* panels hidden: only the brand bar and a way back */
 body.bare #dock,body.bare #readout,body.bare #viewbar,body.bare #w-info,body.bare #w-export,body.bare #wins,body.bare #badge{display:none!important}
 
+@media (max-width:1439px){.brand span{display:none}}
+@media (max-width:1279px){#badge{display:none}.top{gap:10px}.top .seg>button{padding:0 9px}.top .btn.ghost{padding-inline:9px}}
 @media (max-width:899px){
   :root{--g:8px}
   .top{flex-wrap:wrap;gap:8px;padding:5px 5px 5px 10px}
@@ -232,6 +236,7 @@ body.bare #dock,body.bare #readout,body.bare #viewbar,body.bare #w-info,body.bar
   <span class="badge" id="badge">Sample result</span>
   <span class="seg" id="wins" aria-label="Windows"></span>
   <button class="btn ghost" id="bare" title="Hide or show every panel (H)">Hide panels</button>
+  <button class="btn ghost" id="fs" hidden title="Full screen (F)" aria-label="Full screen" aria-pressed="false"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1 5V1h4M11 1h4v4M15 11v4h-4M5 15H1v-4"/></svg></button>
 </header>
 
 <section class="fl readout ticks" id="readout" aria-live="polite">
@@ -385,7 +390,7 @@ const RES = [['Low', 1200], ['Medium', 1800], ['High', 2400], ['Ultra', 3600], [
 const TRAINED = 3600, MAXPX = 4096, MAX3D = 3e6;
 const ARCH = { vitl: 'ViT-Large', vitg: 'ViT-Giant' };
 const HINTS = {
-  '3d': 'Drag to orbit · scroll or pinch to zoom · right-drag to pan · H hides the panels',
+  '3d': 'Drag to orbit · scroll or pinch to zoom · right-drag to pan · H hides the panels · F full screen',
   depth: 'Click two points to measure the distance between them',
   normal: 'Surface orientation: red faces right, green up, blue toward the camera',
   mask: 'Shaded pixels are where the model predicts no finite geometry (sky, far background)',
@@ -457,9 +462,30 @@ for (const x of document.querySelectorAll('.band .mn')) x.onclick = () => {
 };
 function toggleBare() { document.body.classList.toggle('bare'); syncWins(); layout(); }
 $('bare').onclick = toggleBare;
+// full screen: the viewer's frame grants it only from a click or a key press, and may refuse it
+const fsOn = () => document.fullscreenElement || document.webkitFullscreenElement;
+const fsOk = !!(document.fullscreenEnabled || document.webkitFullscreenEnabled);
+const FS_ICON = { out: 'M1 5V1h4M11 1h4v4M15 11v4h-4M5 15H1v-4', in: 'M5 1v4H1M11 1v4h4M15 11h-4v4M1 11h4v4' };
+async function toggleFs() {
+  const r = document.documentElement;
+  try {
+    if (fsOn()) await (document.exitFullscreen ? document.exitFullscreen() : document.webkitExitFullscreen());
+    else await (r.requestFullscreen ? r.requestFullscreen({ navigationUI: 'hide' }) : r.webkitRequestFullscreen());
+  } catch { $('hint').textContent = 'Full screen is not allowed in this view'; }
+}
+function syncFs() {
+  const on = !!fsOn(), b = $('fs'), label = on ? 'Exit full screen' : 'Full screen';
+  b.setAttribute('aria-pressed', on); b.setAttribute('aria-label', label); b.title = label + ' (F)';
+  b.querySelector('path').setAttribute('d', on ? FS_ICON.in : FS_ICON.out);
+}
+$('fs').hidden = !fsOk;
+$('fs').onclick = toggleFs;
+document.addEventListener('fullscreenchange', syncFs);
+document.addEventListener('webkitfullscreenchange', syncFs);
 document.addEventListener('keydown', (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
   if (e.key === 'h' || e.key === 'H') toggleBare();
+  else if ((e.key === 'f' || e.key === 'F') && fsOk) toggleFs();
   else if (e.key === 'Escape') { for (const k of RIGHT) if (!$('w-' + k).hidden) openWin(k, false); }
 });
 for (const [k] of WINS) $('w-' + k).hidden = narrow.matches || RIGHT.includes(k);

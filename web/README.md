@@ -31,8 +31,9 @@ its survey grid, square corners, 1 px rules, mono capital labels, one signal act
 a time). The 3D view and the 2D maps fill the window; every control floats above it:
 the top bar (views, windows), the readouts, the Model, Photo and Run windows, the About
 window and the view bar with the depth scale. The 3D camera and the 2D maps are centred
-in whatever part of the workspace no panel covers. H hides every panel; on narrow
-screens the windows open one at a time as bottom sheets.
+in whatever part of the workspace no panel covers. H hides every panel; the button at
+the end of the top bar (or F) puts the page in full screen where the browser allows it;
+on narrow screens the windows open one at a time as bottom sheets.
 
 ## Export
 
