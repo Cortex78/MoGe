@@ -1,8 +1,14 @@
-// Module worker: downloads the packed weights, builds the onnxruntime-web sessions and runs MoGe-3.
-// Messages in:  {type:'load', ep}  {type:'run', rgba, width, height, tokens, steps, fovX}
+// Module worker: gets the weights, builds the onnxruntime-web sessions and runs MoGe-3.
+// Weights come from the hosted 8-bit ViT-L packing, or from a model.pt the user picked (the official
+// microsoft/moge-3-vitl or moge-3-vitg checkpoint), read in place and never sent anywhere.
+// Messages in:  {type:'load', ep, file?}  {type:'run', rgba, width, height, tokens, steps, fovX, full}
 // Messages out: {type:'progress', ...}  {type:'ready', ...}  {type:'stage', ...}  {type:'result', ...}  {type:'error', message}
 import * as ort from './ort/ort.webgpu.bundle.min.js';
 import * as M from './moge3.js';
+import { openCheckpoint, fileSource } from './ckpt.js';
+
+const ARCH = { dinov2_vitl14: 'vitl', dinov2_vitg14: 'vitg' };
+const NAMES = { vitl: 'ViT-Large', vitg: 'ViT-Giant' };
 
 const base = new URL('./', import.meta.url);
 ort.env.wasm.wasmPaths = { wasm: new URL('ort/ort-wasm-simd-threaded.asyncify.wasm', base).href };
@@ -92,7 +98,48 @@ async function probe(ep) {
   await s.release();
 }
 
-async function load(want) {
+async function getJSON(path) {
+  const r = await fetch(new URL(path, base));
+  if (!r.ok) throw new Error(`Could not fetch ${path} (HTTP ${r.status})`);
+  return r.json();
+}
+
+async function getGraphs(arch, man) {
+  const graphs = {};
+  for (const key of ['dense', 'refiner']) {
+    graphs[key] = new Uint8Array(man.models[key].graphBytes);
+    await fetchInto(new URL(`model/${arch}/${man.models[key].graph}`, base).href, graphs[key], 0, () => {}, null);
+  }
+  return graphs;
+}
+
+/** Hosted ViT-L: download the 8-bit chunks (3 at a time, cached by the browser when allowed). */
+async function hostedWeights(man) {
+  const cache = await openCache(`moge3-${man.format}-${man.packedBytes}`);
+  const packed = new Uint8Array(man.packedBytes), total = man.packedBytes;
+  let got = 0, fromCache = 0, lastPost = 0;
+  const tick = (n, cached) => {
+    got += n;
+    if (cached) fromCache += n;
+    const now = performance.now();
+    if (now - lastPost > 100 || got === total) { lastPost = now; post({ type: 'progress', phase: 'download', loaded: got, total, cached: fromCache }); }
+  };
+  const offs = [];
+  man.chunks.reduce((o, c) => (offs.push(o), o + c.bytes), 0);
+  let next = 0;
+  const lane = async () => {
+    while (next < man.chunks.length) {
+      const i = next++;
+      const c = man.chunks[i], url = new URL(c.asset ? '/_blob/' + c.asset : 'model/vitl/' + c.file, base).href;
+      const n = await fetchInto(url, packed, offs[i], tick, cache);
+      if (n !== c.bytes) throw new Error(`Weight file ${c.file} arrived incomplete (${n} of ${c.bytes} bytes); reload to retry`);
+    }
+  };
+  await Promise.all([lane(), lane(), lane()]);
+  return { packed, fromCache };
+}
+
+async function load({ ep: want, file }) {
   const t0 = performance.now();
   let gpu = null;
   if (want !== 'wasm') {
@@ -106,66 +153,74 @@ async function load(want) {
     throw new Error(`The inference engine could not start on ${ep === 'webgpu' ? 'WebGPU' : 'WebAssembly'} (${(e && e.message) || e})`);
   }
 
-  const man = await (await fetch(new URL('model/manifest.json', base))).json();
-  const cache = await openCache(`moge3-${man.format}-${man.packedBytes}`);
-  const graphs = {};
-  const packed = new Uint8Array(man.packedBytes);
-  const total = man.packedBytes;
-  let got = 0, fromCache = 0, lastPost = 0;
-  const tick = (n, cached) => {
-    got += n;
-    if (cached) fromCache += n;
-    const now = performance.now();
-    if (now - lastPost > 100 || got === total) { lastPost = now; post({ type: 'progress', phase: 'download', loaded: got, total, cached: fromCache }); }
-  };
-  for (const key of ['dense', 'refiner']) {
-    graphs[key] = new Uint8Array(man.models[key].graphBytes);
-    await fetchInto(new URL('model/' + man.models[key].graph, base).href, graphs[key], 0, () => {}, null);
-  }
-  // chunk offsets in the packed blob
-  const offs = [];
-  man.chunks.reduce((o, c) => (offs.push(o), o + c.bytes), 0);
-  let next = 0;
-  const lane = async () => {
-    while (next < man.chunks.length) {
-      const i = next++;
-      const c = man.chunks[i], url = new URL(c.asset ? '/_blob/' + c.asset : 'model/' + c.file, base).href;
-      const n = await fetchInto(url, packed, offs[i], tick, cache);
-      if (n !== man.chunks[i].bytes) throw new Error(`Weight file ${man.chunks[i].file} arrived incomplete (${n} of ${man.chunks[i].bytes} bytes); reload to retry`);
+  let arch, man, fill, posEmbed, fromCache = 0, precision;
+  if (file) {
+    post({ type: 'progress', phase: 'index', label: `Reading the index of ${file.name}` });
+    const ck = await openCheckpoint(fileSource(file));
+    const backbone = ck.config?.encoder?.backbone;
+    arch = ARCH[backbone];
+    if (!arch) throw new Error(`${file.name} holds ${backbone || 'no MoGe model config'}, not MoGe-3 ViT-L or ViT-G. Use model.pt from microsoft/moge-3-vitl or microsoft/moge-3-vitg.`);
+    if (arch === 'vitg' && ep !== 'webgpu') throw new Error('ViT-Giant needs WebGPU: its 5 GB of weights do not fit the 4 GB WebAssembly memory of the CPU backend.');
+    man = await getJSON(`model/${arch}/manifest.json`);
+    for (const [k, shape] of Object.entries(man.keys)) {
+      const t = ck.tensors.get(k);
+      if (!t || t.shape.join() !== shape.join()) throw new Error(`${file.name} does not match the ${NAMES[arch]} graph (tensor ${k}); it may be a different MoGe release.`);
     }
-  };
-  await Promise.all([lane(), lane(), lane()]);
+    let extras = null;
+    if (man.extras) { extras = new Uint8Array(man.extras.bytes); await fetchInto(new URL(`model/${arch}/${man.extras.file}`, base).href, extras, 0, () => {}, null); }
+    fill = M.checkpointFiller(ck, extras);
+    posEmbed = { data: await ck.read(man.posEmbed.key), shape: man.posEmbed.shape };
+    precision = 'fp32';
+  } else {
+    arch = 'vitl';
+    man = await getJSON('model/vitl/manifest.json');
+    const h = await hostedWeights(man);
+    fromCache = h.fromCache;
+    fill = M.packedFiller(man, h.packed);
+    posEmbed = { data: M.decodePosEmbed(man, h.packed), shape: man.posEmbed.shape };
+    precision = 'int8';
+  }
+  const graphs = await getGraphs(arch, man);
   const tDownload = performance.now() - t0;
 
+  const total = man.tensors.reduce((a, t) => a + 4 * t.numel, 0);
+  let built = 0, lastPost = 0;
+  const onBytes = (n) => {
+    built += n;
+    const now = performance.now();
+    if (now - lastPost > 150) { lastPost = now; post({ type: 'progress', phase: 'build', loaded: built, total, source: file ? 'file' : 'hosted' }); }
+  };
   const names = { dense: 'DINOv2 encoder + heads', refiner: 'sparse 3D refiner' };
-  model = await M.MoGe3.create(ort, man, graphs, packed, ep, {
-    onStage: (what, key) => post({ type: 'progress', phase: what, model: key, label: (what === 'decode' ? 'Unpacking ' : ep === 'webgpu' ? 'Building GPU program for ' : 'Building CPU program for ') + names[key] }),
+  model = await M.MoGe3.create(ort, man, graphs, fill, posEmbed, ep, {
+    onStage: (what, key) => { if (what === 'session') post({ type: 'progress', phase: what, model: key, label: (ep === 'webgpu' ? 'Building GPU program for ' : 'Building CPU program for ') + names[key] }); },
+    onBytes,
     options: { logSeverityLevel: 3 },
   });
-  post({ type: 'ready', ep, gpu, threads: ort.env.wasm.numThreads, seconds: (performance.now() - t0) / 1000, downloadSeconds: tDownload / 1000, cachedBytes: fromCache });
+  post({ type: 'ready', ep, gpu, arch, name: NAMES[arch], precision, limits: man.limits, threads: ort.env.wasm.numThreads, seconds: (performance.now() - t0) / 1000, downloadSeconds: tDownload / 1000, cachedBytes: fromCache });
 }
 
-async function run({ rgba, width, height, tokens, steps, fovX }) {
+async function run({ rgba, width, height, tokens, steps, fovX, full }) {
   const raw = await model.infer(new Uint8Array(rgba), width, height, {
     numTokens: tokens,
     steps,
     onStage: (text, i) => post({ type: 'stage', text, i }),
   });
-  post({ type: 'stage', text: 'Recovering focal length and depth shift', i: 2 + steps });
+  post({ type: 'stage', text: full ? `Resizing to ${width} × ${height}, focal length and depth shift` : 'Recovering focal length and depth shift', i: 2 + steps });
   const t = performance.now();
+  const geo = full && (width !== raw.W || height !== raw.H) ? M.upsampleRaw(raw, height, width) : raw;
   const depth = [], intrinsics = [], fov = [], shift = [];
-  let maskBin = null;
   for (let s = 0; s <= steps; s++) {
-    const r = M.finalize(raw, raw.logzSteps[s], { fovX });
+    const r = M.finalize(geo, geo.logzSteps[s], { fovX });
     depth.push(r.depth); intrinsics.push(r.intrinsics); fov.push(r.fov); shift.push(r.shift);
-    if (!maskBin) { maskBin = new Uint8Array(r.mask.length); for (let i = 0; i < maskBin.length; i++) maskBin[i] = raw.maskProb[i] > 0.5 ? 1 : 0; }
   }
+  const maskBin = new Uint8Array(geo.W * geo.H);
+  for (let i = 0; i < maskBin.length; i++) maskBin[i] = geo.maskProb[i] > 0.5 ? 1 : 0;
   raw.time.post = performance.now() - t;
   const res = {
-    type: 'result', W: raw.W, H: raw.H, bh: raw.bh, bw: raw.bw, tokens, steps, ep,
-    depth, maskBin, normal: raw.normal, intrinsics, fov, shift, metricScale: raw.metricScale, time: raw.time,
+    type: 'result', W: geo.W, H: geo.H, nativeW: raw.W, nativeH: raw.H, bh: raw.bh, bw: raw.bw, tokens, steps, ep,
+    depth, maskBin, normal: geo.normal, intrinsics, fov, shift, metricScale: raw.metricScale, time: raw.time,
   };
-  post(res, [...depth.map((d) => d.buffer), maskBin.buffer, raw.normal.buffer]);
+  post(res, [...depth.map((d) => d.buffer), maskBin.buffer, geo.normal.buffer]);
 }
 
 onmessage = async (e) => {
@@ -173,7 +228,7 @@ onmessage = async (e) => {
   if (busy) return post({ type: 'error', message: 'Still busy with the previous request.' });
   busy = true;
   try {
-    if (msg.type === 'load') await load(msg.ep);
+    if (msg.type === 'load') await load(msg);
     else if (msg.type === 'run') await run(msg);
   } catch (err) {
     post({ type: 'error', message: String((err && err.message) || err), during: msg.type });

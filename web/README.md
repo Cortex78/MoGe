@@ -1,17 +1,29 @@
 # MoGe-3 in the browser
 
-A port of `microsoft/moge-3-vitl` that runs entirely client-side with
+A port of MoGe-3 that runs entirely client-side with
 [onnxruntime-web](https://onnxruntime.ai) (WebGPU, with a WebAssembly fallback).
+
+Two ways to get weights:
+
+- **Hosted ViT-L, 8-bit** (`microsoft/moge-3-vitl`, 370 MB download, served with the page).
+- **Official `model.pt`, full precision**: the person downloads Microsoft's checkpoint
+  (`microsoft/moge-3-vitg`, 5.0 GB, or `microsoft/moge-3-vitl`, 1.5 GB) and picks the file.
+  `app/ckpt.js` reads it in place on their device (zip64 + a pickle reader that calls
+  nothing from the file) and copies each tensor straight into onnxruntime's external
+  data. ViT-G is never hosted or uploaded anywhere; only its graph (3.7 MB, no weights)
+  ships with the page. ViT-G needs WebGPU: about 5 GB of GPU memory, plus about 5 GB of
+  RAM while loading.
 
 ## How it is split
 
 | Part | Where it runs | File |
 | --- | --- | --- |
 | Antialiased resize, DINOv2 positional-embedding interpolation, view-plane UV | JavaScript | `app/moge3.js` |
-| DINOv2 ViT-L encoder, ConvStack neck, points / normal / mask heads, scale MLP | ONNX (`dense.onnx`) | `tools/export_dense.py` |
+| DINOv2 encoder (ViT-L or ViT-G), ConvStack neck, points / normal / mask heads, scale MLP | ONNX (`dense.onnx`) | `tools/export_arch.py` (modules from `tools/export_dense.py`) |
 | Voxelization of log-depth, pooling / upsampling / 3x3x3 neighbour tables | JavaScript | `buildTables()` in `app/moge3.js`, spec in `tools/sparse_index.py` |
-| Sparse 3D U-Net refiner (3 passes) | ONNX (`refiner.onnx`) | `tools/export_refiner.py` |
-| Focal / shift recovery (MINPACK Levenberg-Marquardt), projection, metric scale, mask | JavaScript | `app/moge3.js` |
+| Sparse 3D U-Net refiner (3 passes) | ONNX (`refiner.onnx`) | `tools/export_arch.py` (modules from `tools/export_refiner.py`) |
+| Bilinear resize of the raw maps to the photo's size (as the official `forward()`), focal / shift recovery (MINPACK Levenberg-Marquardt), projection, metric scale, mask | JavaScript | `app/moge3.js` |
+| Reading the official `model.pt` (zip64, pickle, strided tensor views) | JavaScript | `app/ckpt.js` |
 
 The official refiner uses FlexGEMM sparse convolutions (Triton / CUDA). Here every
 submanifold 3x3x3 convolution is written as `gather(features, neighbour_table) @ W`,
@@ -19,7 +31,20 @@ summed over taps; sparse mean pooling and nearest upsampling are gathers over
 child / parent tables. The tables are built in JS from the current log-depth map
 before each pass, so the ONNX graph has no data-dependent control flow.
 
-Weights are shipped as int8 with one fp16 scale per 64 values (`q8`; MatMul
+Attention is exported one head at a time (`--head-group 1`), so no buffer holds all
+heads' (T, T) scores; this keeps every GPU buffer under the usual storage-binding
+limits past the trained 3,600 tokens. The page computes each resolution's largest
+buffer from `manifest.limits` and disables the settings the GPU cannot bind.
+
+`export_arch.py` builds each architecture from the checkpoint's config and tensor
+shapes alone (`tools/meta/*.json`, read by `ckpt_meta.mjs` from a few hundred KB of the
+file), exports with distinct placeholder values, then maps every graph initializer
+back to a checkpoint key and a strided view (offset, shape, strides) by name, value
+fingerprint and reshape. The browser follows that map to fill each initializer from
+the user's `model.pt`. External data files are capped at 1 GiB because onnxruntime-web
+passes offsets as 32-bit values.
+
+Hosted weights are shipped as int8 with one fp16 scale per 64 values (`q8`; MatMul
 weights are grouped along K, the input axis), small tensors as fp16: 370 MB instead
 of 1.48 GB. The page expands them to fp32 and hands them to onnxruntime as external
 data, one graph at a time. `pack_weights.py --q4 sym|asym` can store the ViT-L
@@ -28,6 +53,16 @@ normals (the metric scale drifts most), so the page uses 8 bits.
 
 Before downloading, the worker runs a two-element probe model through onnxruntime,
 so a browser that blocks WebAssembly or WebGPU fails in seconds, not after 540 MB.
+
+## Resolution
+
+The token count sets the model's map size (`16 * bh` x `16 * bw`); MoGe-3 was trained on
+1,200 to 3,600 tokens ("Ultra" is the maximum of `resolution_level`). The page also
+offers 6,400 and 10,000 tokens as experimental: on ViT-L at 1600 px, detail keeps
+improving to 6,400, while the estimated field of view drifts by 0.3 to 1.5 degrees
+(6,400) and up to 5 degrees (10,000) from the 3,600-token value. With "Output at the
+photo's size" (default) the raw maps are resized to the photo, kept up to 4,096 px,
+exactly as the official `infer()` does.
 
 ## Hosting
 
@@ -38,13 +73,14 @@ worker decodes the base64 as it streams in. That host also caps one version at
 256 MiB, so the 17 weight chunks are uploaded as artifact assets (up to 1 GiB) and
 `site_chunks.py --assets` records their ids; the worker then fetches `/_blob/<id>`.
 
-## Accuracy (office example, 1,200 tokens, 672 x 448 output)
+## Accuracy (office example, 1,200 tokens, 672 x 448 model map)
 
 | Compared | Depth, mean rel. diff. | Normals | FOV |
 | --- | --- | --- | --- |
 | fp32 ONNX + gather refiner vs official PyTorch (FlexGEMM semantics) | 0.023% | - | 66.774 vs 66.764 deg |
 | int8-g64 weights vs fp32 weights | 0.088% (p99 0.60%) | 0.19 deg | 66.751 vs 66.774 deg |
 | JS pipeline (onnxruntime-web WASM) vs Python mirror, same weights | 0.0004% | 0.00004 deg | identical |
+| Official ViT-L `model.pt` read in JS, output at 800 x 532, vs official PyTorch at the same size | 0.0009% (p99 0.0098%) | 0.004 deg | identical |
 
 Refined log-depth differences between implementations come almost entirely from
 voxels whose `round(256 * log z)` lands in the neighbouring bin after ~1e-6
@@ -55,18 +91,26 @@ float differences.
 ```bash
 # CPU reference (official model code; flex_gemm replaced by tools/fake_flex_gemm)
 python web/tools/reference.py --image example_images/02_Office.jpg --tokens 1200 --out /home/user/build/ref_office.npz
-# ONNX export and checks
+# ONNX export and checks of the fixed ViT-L graphs, then the hosted 8-bit packing
 python web/tools/export_dense.py --out /home/user/build/onnx/dense.onnx
 python web/tools/check_dense.py
 python web/tools/export_refiner.py --out /home/user/build/onnx/refiner.onnx --group 1,1,1,3,9
 python web/tools/check_refiner.py /home/user/build/ref_office.npz
-# pack weights, mirror the browser pipeline in Python
 python web/tools/pack_weights.py --onnx /home/user/build/onnx --out /home/user/build/dist
 python web/tools/pipeline_py.py --image example_images/02_Office.jpg --weights packed --out /home/user/build/py_office_packed.npz
-# sample result shown before the model loads (runs moge3.js under Node), then the static site
-node web/tools/run_node.mjs --ort <onnxruntime-web>/dist/ort.node.min.mjs --dist /home/user/build/dist \
-     --rgb office.rgb --width 800 --height 532 --tokens 1200 --out /home/user/build/site/sample/office.txt
-web/tools/build_site.sh /home/user/build/dist <onnxruntime-web>/dist /home/user/build/site
+# graphs the page ships, one per architecture (weights mapped to model.pt keys)
+node web/tools/ckpt_meta.mjs https://huggingface.co/microsoft/moge-3-vitg/resolve/main/model.pt web/tools/meta/moge-3-vitg.json
+python web/tools/export_arch.py --meta web/tools/meta/moge-3-vitl.json --out /home/user/build/arch/vitl
+python web/tools/export_arch.py --meta web/tools/meta/moge-3-vitg.json --out /home/user/build/arch/vitg
+# link the hosted 8-bit chunks to the ViT-L graph (needs the real ViT-L model.pt)
+python web/tools/attach_packed.py --arch /home/user/build/arch/vitl --dist /home/user/build/dist --weights model.pt
+# static site (ASSETS=uploaded-chunk ids, optional), then the sample result it shows before loading
+web/tools/build_site.sh /home/user/build/dist <onnxruntime-web>/dist /home/user/build/site /home/user/build/arch/vitl /home/user/build/arch/vitg
+node web/tools/run_node.mjs --ort <onnxruntime-web>/dist/ort.node.min.mjs --site /home/user/build/site \
+     --rgb office.rgb --width 800 --height 532 --tokens 1200 --sample /home/user/build/site/sample/office.txt
+# the same pipeline on the official checkpoint, at the photo's size, for comparison with PyTorch
+node web/tools/run_node.mjs --ort <onnxruntime-web>/dist/ort.node.min.mjs --site /home/user/build/site \
+     --ckpt model.pt --rgb office.rgb --width 800 --height 532 --tokens 1200 --full 1 --dump /home/user/build/js_full
 ```
 
 Serve `site/` from any static host (or `python -m http.server`) on HTTPS or localhost:
@@ -76,4 +120,5 @@ WebGPU needs a secure context.
 
 Code in `web/` follows the repository's MIT license. The MoGe model weights are
 CC BY-NC-SA 4.0 (non-commercial); the packed weights produced here are a derivative
-under the same terms.
+under the same terms. The ViT-G weights are never redistributed: the page only reads
+the copy the person downloaded from Microsoft.

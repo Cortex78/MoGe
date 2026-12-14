@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MoGe-3 in the browser</title>
-<meta name="claude:search" content="A browser demo of the MoGe-3 monocular geometry model: drop in a photo and get its metric depth map, 3D point cloud mesh, surface normals and camera field of view, computed locally with WebGPU or WebAssembly. Tabs switch between an orbitable 3D view, depth, normals, mask and a map of what the sparse refiner changed, with a depth scale and a two-click distance measure. Also known as image-to-3D, depth estimation or point map prediction.">
+<meta name="claude:search" content="A browser demo of the MoGe-3 monocular geometry model (ViT-Large hosted, or ViT-Giant from Microsoft's own checkpoint file): drop in a photo and get its metric depth map, 3D point cloud mesh, surface normals and camera field of view at the photo's full resolution, computed locally with WebGPU or WebAssembly. Tabs switch between an orbitable 3D view, depth, normals, mask and a map of what the sparse refiner changed, with a depth scale and a two-click distance measure. Also known as image-to-3D, depth estimation or point map prediction.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&display=swap" rel="stylesheet">
@@ -59,6 +59,10 @@ label.chk input{width:20px;height:20px;accent-color:var(--acc)}
 .controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:16px;margin:26px auto 8px}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:18px}
 .card p{margin:4px 0 10px;font-size:15px;color:var(--mute)}
+.card ol.how{margin:6px 0 10px;padding-left:20px;font-size:15px;color:var(--mute)}
+.card ol.how li{margin:3px 0}
+.note{font-size:14px;color:var(--mute);margin:2px 0 6px}
+.note b{color:var(--acc-ink);font-weight:600}
 select,input[type=number]{font:inherit;font-size:16px;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:6px;min-height:44px;padding:0 10px}
 input[type=number]{width:110px}
 .prog{height:8px;background:var(--line);border-radius:4px;overflow:hidden;margin:10px 0 6px}
@@ -69,6 +73,7 @@ input[type=number]{width:110px}
 .thumb img{width:72px;height:54px;object-fit:cover;border-radius:4px;background:var(--view)}
 .btn input{position:absolute;opacity:0;width:1px;height:1px}
 .btn{display:inline-flex;align-items:center;position:relative}
+.btn.off{opacity:.45;pointer-events:none}
 ol.stages{list-style:none;margin:10px 0 0;padding:0;font-size:14px}
 ol.stages li{display:flex;justify-content:space-between;gap:10px;padding:3px 0;border-bottom:1px solid var(--line);color:var(--mute)}
 ol.stages li.on{color:var(--ink)}
@@ -94,7 +99,7 @@ footer{margin:36px auto 0;padding:18px 20px 40px;border-top:1px solid var(--line
 <body>
 <header class="wrap">
   <h1>MoGe-3, running in your browser</h1>
-  <p class="lede">One photo in, metric 3D out: a point map, depth in metres, surface normals and the camera's field of view. The 370-million-parameter model runs on your own GPU through WebGPU (or the CPU as a fallback). Your photo never leaves this page.</p>
+  <p class="lede">One photo in, metric 3D out: a point map, depth in metres, surface normals and the camera's field of view, at your photo's full resolution. The model runs on your own GPU through WebGPU (or the CPU as a fallback): the hosted 370-million-parameter ViT-Large, or the 1.25-billion-parameter ViT-Giant from Microsoft's own checkpoint file. Your photo never leaves this page.</p>
 </header>
 
 <section class="wrap readout" aria-live="polite">
@@ -135,7 +140,20 @@ footer{margin:36px auto 0;padding:18px 20px 40px;border-top:1px solid var(--line
 <section class="wrap controls">
   <div class="card">
     <h2>Model</h2>
-    <p id="m-info">Not loaded yet: a one-time download of about 540 MB (8-bit weights plus the onnxruntime WebAssembly engine). Your browser keeps the weights afterwards when it can.</p>
+    <p id="m-info">Not loaded yet. Pick where the weights come from, then load.</p>
+    <div class="row" style="margin-top:0"><span class="seg" id="src">
+      <button data-s="hosted" aria-pressed="true">ViT-L, hosted 8-bit</button>
+      <button data-s="file" aria-pressed="false">Official model.pt, full precision</button>
+    </span></div>
+    <p id="src-hosted">A one-time download of about 540 MB (8-bit weights plus the onnxruntime WebAssembly engine). Your browser keeps the weights afterwards when it can.</p>
+    <div id="src-file" hidden>
+      <ol class="how">
+        <li>Download Microsoft's checkpoint: <a href="https://huggingface.co/microsoft/moge-3-vitg/resolve/main/model.pt">ViT-Giant, 5.0 GB</a> (the largest, most accurate MoGe-3) or <a href="https://huggingface.co/microsoft/moge-3-vitl/resolve/main/model.pt">ViT-Large, 1.5 GB</a>.</li>
+        <li>Choose the downloaded model.pt here or drop it on the page. It is read on this device, never uploaded, and needs to be picked again on your next visit.</li>
+      </ol>
+      <label class="btn" id="ck-pick">Choose model.pt<input type="file" id="ckpt" accept=".pt,.pth"></label>
+      <span class="status" id="ck-name"></span>
+    </div>
     <div class="row">
       <select id="ep" aria-label="Backend">
         <option value="auto">Auto: WebGPU if available</option>
@@ -149,13 +167,15 @@ footer{margin:36px auto 0;padding:18px 20px 40px;border-top:1px solid var(--line
   </div>
   <div class="card">
     <h2>Photo</h2>
-    <p>Any JPEG, PNG or WebP. It is scaled to 1024 px on its long side. You can also drop or paste an image anywhere on the page.</p>
+    <p>Any JPEG, PNG or WebP, kept up to 4,096 px on its long side. You can also drop or paste an image anywhere on the page.</p>
     <label class="btn" id="pick">Choose a photo<input type="file" id="file" accept="image/*"></label>
     <div class="thumb"><img id="thumb" alt=""><span id="thumb-l">Office scene, an example image from the MoGe repository</span></div>
   </div>
   <div class="card">
     <h2>Run</h2>
     <div class="row" style="margin-top:0"><span class="lab">Resolution</span><span class="seg" id="res"></span></div>
+    <p class="note" id="res-note"></p>
+    <label class="chk"><input type="checkbox" id="full" checked> Output at the photo's size, like the official code</label>
     <div class="row"><span class="lab">Refinement passes</span><span class="seg" id="passes"></span></div>
     <div class="row"><label class="lab" for="fov">Known horizontal FOV, degrees</label><input type="number" id="fov" min="5" max="170" step="0.1" placeholder="estimate"></div>
     <button class="primary" id="run" disabled>Run MoGe-3</button>
@@ -170,17 +190,19 @@ footer{margin:36px auto 0;padding:18px 20px 40px;border-top:1px solid var(--line
     <p id="bars-l">Precomputed sample, run by this same JavaScript pipeline on a 4-core CPU.</p>
     <div class="bars" id="bars"></div>
     <h2 style="margin-top:26px">How it runs here</h2>
-    <p>MoGe-3 keeps MoGe-2's DINOv2 ViT-L encoder and convolutional heads, which predict (u, v, log z), a normal, a validity mask and a metric scale per pixel. It then adds a sparse 3D U-Net that voxelizes the log-depth map (256 bins per log unit) and corrects it three times.</p>
+    <p>MoGe-3 keeps MoGe-2's DINOv2 encoder (ViT-L, or ViT-G in the giant model) and convolutional heads, which predict (u, v, log z), a normal, a validity mask and a metric scale per pixel. It then adds a sparse 3D U-Net that voxelizes the log-depth map (256 bins per log unit) and corrects it three times.</p>
     <p>The official refiner needs CUDA sparse-convolution kernels. In this page every 3×3×3 submanifold convolution is rewritten as neighbour-table gathers plus matrix multiplies, so both networks are plain ONNX graphs run by onnxruntime-web. The voxel hashing, pooling and neighbour tables are rebuilt in JavaScript before each pass, and the focal length and depth shift come from a port of the same Levenberg–Marquardt solve the reference uses.</p>
-    <p>Weights ship as 8-bit integers with one half-precision scale per 64 values: 370 MB instead of 1.48 GB, expanded to 32-bit floats on your device. Expect about 3 GB of memory while the model loads.</p>
+    <p>The hosted ViT-L weights ship as 8-bit integers with one half-precision scale per 64 values: 370 MB instead of 1.48 GB, expanded to 32-bit floats on your device. With Microsoft's own model.pt the page reads the original 32-bit tensors straight from the file (a PyTorch zip archive, parsed in JavaScript) and places each one where the graph expects it, so nothing is rounded.</p>
+    <p>Attention runs one head at a time, so no GPU buffer holds every head's scores at once. The network works on a grid of 16 × the token grid; like the official code, the result is then resized to the photo with bilinear interpolation before the focal length and depth shift are solved.</p>
   </div>
   <div>
     <h2>Agreement with the reference</h2>
-    <p>Measured on the office example at 1,200 tokens (672 × 448 output).</p>
+    <p>Measured on the office example at 1,200 tokens (672 × 448 model map, 800 × 532 output).</p>
     <div class="scroll">
       <table>
         <thead><tr><th>Compared</th><th class="n">Depth, mean rel. diff.</th><th class="n">Normals, mean</th><th class="n">FOV</th></tr></thead>
         <tbody>
+          <tr><td>This page with the official ViT-L model.pt vs official PyTorch infer(), at photo size</td><td class="n">0.0009%</td><td class="n">0.004°</td><td class="n">identical</td></tr>
           <tr><td>ONNX graphs + gather refiner (fp32) vs official PyTorch model</td><td class="n">0.023%</td><td class="n">–</td><td class="n">66.774° vs 66.764°</td></tr>
           <tr><td>8-bit weights of this page vs fp32 weights</td><td class="n">0.088%</td><td class="n">0.19°</td><td class="n">66.751° vs 66.774°</td></tr>
           <tr><td>This JavaScript pipeline vs its Python mirror, same weights</td><td class="n">0.0004%</td><td class="n">0.00004°</td><td class="n">identical</td></tr>
@@ -190,24 +212,26 @@ footer{margin:36px auto 0;padding:18px 20px 40px;border-top:1px solid var(--line
     <p style="margin-top:12px">Mask agreement was 100% in every comparison. The largest per-pixel differences sit on depth discontinuities, where a voxel can land in the neighbouring bin.</p>
     <h2 style="margin-top:26px">Limits</h2>
     <ul>
-      <li>Ultra (3,600 tokens) needs a GPU that allows storage buffers near 1 GB; options your adapter cannot hold are switched off once the model is loaded.</li>
-      <li>The CPU fallback runs single-threaded here and takes minutes per photo.</li>
+      <li>Ultra (3,600 tokens) is the most MoGe-3 was trained for. Extreme (6,400) and Max (10,000) add fine detail, but the overall shape drifts: on our test photos the field of view moved by 1.5° to 5°.</li>
+      <li>Settings that need a bigger GPU buffer than your adapter allows are switched off once the model is loaded. ViT-G at 3,600 tokens needs about 480 MB in one buffer.</li>
+      <li>ViT-Giant needs WebGPU and about 5 GB of GPU memory, plus 5 GB of RAM while it loads. The CPU fallback runs single-threaded here, takes minutes per photo and can only hold ViT-L.</li>
       <li>Nothing can be downloaded from this page; the result lives in the viewer.</li>
     </ul>
   </div>
 </section>
 
 <footer class="wrap">
-  Unofficial browser port of <a href="https://github.com/microsoft/MoGe">MoGe</a> (Wang et al., Microsoft Research), using the <a href="https://huggingface.co/microsoft/moge-3-vitl">moge-3-vitl</a> checkpoint. MoGe code is MIT-licensed; the model weights are CC BY-NC-SA 4.0, non-commercial use only, and this page redistributes them re-quantized to 8 bits under the same license. Inference by <a href="https://onnxruntime.ai">onnxruntime-web</a> (MIT), 3D view by <a href="https://threejs.org">three.js</a> (MIT).
+  Unofficial browser port of <a href="https://github.com/microsoft/MoGe">MoGe</a> (Wang et al., Microsoft Research), using the <a href="https://huggingface.co/microsoft/moge-3-vitl">moge-3-vitl</a> and <a href="https://huggingface.co/microsoft/moge-3-vitg">moge-3-vitg</a> checkpoints. MoGe code is MIT-licensed; the model weights are CC BY-NC-SA 4.0, non-commercial use only. This page redistributes the ViT-L weights re-quantized to 8 bits under the same license; ViT-G is only read from your own download. Inference by <a href="https://onnxruntime.ai">onnxruntime-web</a> (MIT), 3D view by <a href="https://threejs.org">three.js</a> (MIT).
 </footer>
 
 <script type="module">
-import { tokenGrid, depthEdges } from './moge3.js';
+import { tokenGrid, depthEdges, bufferNeed } from './moge3.js';
 {
 const $ = (id) => document.getElementById(id);
 const nf = new Intl.NumberFormat();
 const TABS = [['3d', '3D'], ['depth', 'Depth'], ['normal', 'Normals'], ['mask', 'Mask'], ['refine', 'Refinement'], ['photo', 'Photo']];
-const RES = [['Low', 1200], ['Medium', 1800], ['High', 2400], ['Ultra', 3600]];
+const RES = [['Low', 1200], ['Medium', 1800], ['High', 2400], ['Ultra', 3600], ['Extreme', 6400], ['Max', 10000]];
+const TRAINED = 3600, MAXPX = 4096, MAX3D = 3e6;
 const HINTS = {
   '3d': 'Drag to orbit, scroll or pinch to zoom, right-drag to pan',
   depth: 'Click two points to measure the distance between them',
@@ -216,7 +240,7 @@ const HINTS = {
   refine: 'Relative depth change made by the sparse 3D refiner, versus the dense prediction',
   photo: 'Click two points to measure the distance between them',
 };
-const S = { R: null, step: 0, tab: '3d', photo: null, rgba: null, pw: 0, ph: 0, worker: null, ready: false, busy: false, tokens: 1200, passes: 3, measure: [], gpu: null, ep: null };
+const S = { R: null, step: 0, tab: '3d', photo: null, rgba: null, pw: 0, ph: 0, worker: null, ready: false, busy: false, tokens: 1200, passes: 3, measure: [], gpu: null, ep: null, src: 'hosted', ckpt: null, model: null };
 
 // ---------- small helpers
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -232,9 +256,20 @@ function quantile(arr, qs) { const a = Float32Array.from(arr).sort(); return qs.
 // ---------- UI scaffolding
 $('tabs').innerHTML = TABS.map(([k, l]) => `<button role="tab" id="tab-${k}" data-k="${k}" aria-selected="${k === S.tab}">${l}</button>`).join('');
 $('res').innerHTML = RES.map(([l, t]) => `<button data-t="${t}" aria-pressed="${t === S.tokens}" title="${nf.format(t)} tokens">${l}</button>`).join('');
+resNote();
 $('passes').innerHTML = [0, 1, 2, 3].map((p) => `<button data-p="${p}" aria-pressed="${p === S.passes}">${p}</button>`).join('');
 $('tabs').onclick = (e) => { const b = e.target.closest('button'); if (b) setTab(b.dataset.k); };
-$('res').onclick = (e) => { const b = e.target.closest('button'); if (!b || b.disabled) return; S.tokens = +b.dataset.t; for (const x of $('res').children) x.setAttribute('aria-pressed', x === b); };
+$('res').onclick = (e) => { const b = e.target.closest('button'); if (!b || b.disabled) return; setTokens(+b.dataset.t); };
+function setTokens(t) {
+  S.tokens = t;
+  for (const x of $('res').children) x.setAttribute('aria-pressed', +x.dataset.t === t);
+  resNote();
+}
+function resNote() {
+  const t = S.tokens, [bh, bw] = S.pw ? tokenGrid(S.ph, S.pw, t) : [0, 0];
+  const grid = S.pw ? `: the network sees ${14 * bw} × ${14 * bh} px and predicts a ${16 * bw} × ${16 * bh} map` : '';
+  $('res-note').innerHTML = `${nf.format(t)} tokens${grid}.` + (t > TRAINED ? ' <b>Beyond the 3,600 tokens MoGe-3 was trained on:</b> finer detail, but the overall shape and field of view can drift.' : '');
+}
 $('passes').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; S.passes = +b.dataset.p; for (const x of $('passes').children) x.setAttribute('aria-pressed', x === b); };
 $('steps').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; S.step = +b.dataset.s; renderSteps(); show(); };
 $('edges').onchange = () => show();
@@ -297,10 +332,10 @@ function bars() {
   const t = S.R.time, sum = (re) => Object.entries(t).filter(([k]) => re.test(k)).reduce((a, [, v]) => a + v, 0);
   const rows = [
     ['Image resize, position embedding', t.prepare || 0, ''],
-    ['DINOv2 ViT-L encoder + heads', t.dense || 0, 'a'],
+    [`DINOv2 ${S.R.sample ? 'ViT-L' : S.arch || 'ViT-L'} encoder + heads`, t.dense || 0, 'a'],
     ['Voxel tables in JavaScript', sum(/^index/), ''],
     ['Sparse 3D U-Net refiner', sum(/^refine/), 'a'],
-    ['Focal & shift solve, projection', t.post || 0, ''],
+    ['Resize, focal & shift solve, projection', t.post || 0, ''],
   ];
   const max = Math.max(...rows.map((r) => r[1]), 1);
   $('bars').innerHTML = rows.map(([l, v, c]) => `<div><span>${l}</span><i class="${c}" style="width:${(100 * v / max).toFixed(1)}%"></i><em>${secs(v)}</em></div>`).join('');
@@ -445,17 +480,20 @@ function resetCam(photo = false) {
 function build3d() {
   if (!renderer) return;
   const R = S.R, s = S.step, { W, H, n } = R, d = R.depth[s], K = R.intrinsics[s], v = validOf(s), c = R.colors;
-  const pos = new Float32Array(3 * n), col = new Uint8Array(3 * n), idx = new Uint32Array(6 * n);
-  for (let i = 0; i < H; i++) for (let j = 0; j < W; j++) {
-    const p = i * W + j, z = d[p];
-    pos[3 * p] = ((j + 0.5) / W - 0.5) / K[0] * z; pos[3 * p + 1] = -((i + 0.5) / H - 0.5) / K[4] * z; pos[3 * p + 2] = -z;
-    col[3 * p] = c[4 * p]; col[3 * p + 1] = c[4 * p + 1]; col[3 * p + 2] = c[4 * p + 2];
+  // above MAX3D pixels the mesh uses every k-th row and column; the 2D views keep every pixel
+  const k = Math.max(1, Math.ceil(Math.sqrt(n / MAX3D))), w = Math.ceil(W / k), h = Math.ceil(H / k), nn = w * h;
+  const pos = new Float32Array(3 * nn), col = new Uint8Array(3 * nn), ok = new Uint8Array(nn), idx = new Uint32Array(6 * nn);
+  for (let i = 0; i < h; i++) for (let j = 0; j < w; j++) {
+    const q = i * w + j, y = i * k, x = j * k, p = y * W + x, z = d[p];
+    pos[3 * q] = ((x + 0.5) / W - 0.5) / K[0] * z; pos[3 * q + 1] = -((y + 0.5) / H - 0.5) / K[4] * z; pos[3 * q + 2] = -z;
+    col[3 * q] = c[4 * p]; col[3 * q + 1] = c[4 * p + 1]; col[3 * q + 2] = c[4 * p + 2];
+    ok[q] = v[p];
   }
   let m = 0;
-  for (let i = 0; i < H - 1; i++) for (let j = 0; j < W - 1; j++) {
-    const a = i * W + j, b = a + 1, e = a + W, f = e + 1;
-    if (v[a] && v[e] && v[b]) { idx[m++] = a; idx[m++] = e; idx[m++] = b; }
-    if (v[b] && v[e] && v[f]) { idx[m++] = b; idx[m++] = e; idx[m++] = f; }
+  for (let i = 0; i < h - 1; i++) for (let j = 0; j < w - 1; j++) {
+    const a = i * w + j, b = a + 1, e = a + w, f = e + 1;
+    if (ok[a] && ok[e] && ok[b]) { idx[m++] = a; idx[m++] = e; idx[m++] = b; }
+    if (ok[b] && ok[e] && ok[f]) { idx[m++] = b; idx[m++] = e; idx[m++] = f; }
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
@@ -482,13 +520,14 @@ function show() {
 async function usePhoto(blob, name) {
   let bmp;
   try { bmp = await createImageBitmap(blob); } catch { $('r-status').textContent = 'That file could not be read as an image.'; $('r-status').className = 'status err'; return; }
-  const k = Math.min(1, 1024 / Math.max(bmp.width, bmp.height)), w = Math.round(bmp.width * k), h = Math.round(bmp.height * k);
+  const k = Math.min(1, MAXPX / Math.max(bmp.width, bmp.height)), w = Math.round(bmp.width * k), h = Math.round(bmp.height * k);
   const c = document.createElement('canvas'); c.width = w; c.height = h;
   const x = c.getContext('2d', { willReadFrequently: true }); x.imageSmoothingQuality = 'high'; x.drawImage(bmp, 0, 0, w, h);
   S.rgba = x.getImageData(0, 0, w, h).data; S.pw = w; S.ph = h;
   S.photo = c; S.curPhoto = c;
   $('thumb').src = c.toDataURL('image/jpeg', 0.7);
-  $('thumb-l').textContent = `${name} · ${w} × ${h}`;
+  $('thumb-l').textContent = `${name} · ${w} × ${h}${k < 1 ? ` (scaled from ${bmp.width} × ${bmp.height})` : ''}`;
+  resNote();
   syncRun();
   if (S.ready && !S.busy) run();
 }
@@ -496,15 +535,39 @@ $('file').onchange = () => { const f = $('file').files[0]; if (f) usePhoto(f, f.
 const stage = $('stage');
 for (const t of ['dragenter', 'dragover']) document.addEventListener(t, (e) => { if ([...e.dataTransfer.types].includes('Files')) { e.preventDefault(); stage.classList.add('over'); } });
 document.addEventListener('dragleave', (e) => { if (!e.relatedTarget) stage.classList.remove('over'); });
-document.addEventListener('drop', (e) => { e.preventDefault(); stage.classList.remove('over'); const f = [...e.dataTransfer.files].find((x) => x.type.startsWith('image/')); if (f) usePhoto(f, f.name); });
+const isCkpt = (f) => /\.(pt|pth)$/i.test(f.name);
+document.addEventListener('drop', (e) => {
+  e.preventDefault(); stage.classList.remove('over');
+  const files = [...e.dataTransfer.files], ck = files.find(isCkpt), f = files.find((x) => x.type.startsWith('image/'));
+  if (ck) useCheckpoint(ck);
+  if (f) usePhoto(f, f.name);
+});
 document.addEventListener('paste', (e) => { const f = [...(e.clipboardData?.files || [])].find((x) => x.type.startsWith('image/')); if (f) usePhoto(f, 'Pasted image'); });
 
 // ---------- model worker
 function syncRun() {
   $('run').disabled = !S.ready || S.busy || !S.rgba;
-  $('load').disabled = S.ready || S.busy;
-  $('ep').disabled = S.ready || S.busy;
+  const want = S.src === 'file' ? 'file:' + (S.ckpt ? S.ckpt.name + S.ckpt.size : '') : 'hosted';
+  $('load').disabled = S.busy || (S.ready && S.model === want) || (S.src === 'file' && !S.ckpt);
+  $('ep').disabled = S.busy;
+  for (const b of $('src').children) b.disabled = S.busy;
+  $('ck-pick').classList.toggle('off', S.busy);
 }
+function setSrc(src) {
+  S.src = src;
+  for (const b of $('src').children) b.setAttribute('aria-pressed', b.dataset.s === src);
+  $('src-hosted').hidden = src !== 'hosted'; $('src-file').hidden = src !== 'file';
+  syncRun();
+}
+$('src').onclick = (e) => { const b = e.target.closest('button'); if (b && !b.disabled) setSrc(b.dataset.s); };
+function useCheckpoint(f) {
+  if (S.busy) return;
+  S.ckpt = f;
+  $('ck-name').textContent = `${f.name} · ${(f.size / 1e9).toFixed(2)} GB`;
+  setSrc('file');
+  startLoad();
+}
+$('ckpt').onchange = () => { const f = $('ckpt').files[0]; $('ckpt').value = ''; if (f) useCheckpoint(f); };
 function workerError(msg) {
   const during = msg.during === 'load' ? 'Loading failed: ' : 'The run failed: ';
   let tip = '';
@@ -512,36 +575,48 @@ function workerError(msg) {
   const el = msg.during === 'load' ? $('m-status') : $('r-status');
   el.textContent = during + msg.message + tip; el.className = 'status err';
   S.busy = false;
-  if (msg.during === 'load') { S.worker.terminate(); S.worker = null; $('m-prog').hidden = true; }
+  if (msg.during === 'load') { S.worker.terminate(); S.worker = null; S.ready = false; S.model = null; $('m-prog').hidden = true; }
   for (const li of $('stages').children) li.classList.remove('on');
   syncRun();
 }
-$('load').onclick = () => {
-  if (S.worker) return;
-  S.busy = true; syncRun();
+function startLoad() {
+  if (S.busy || (S.src === 'file' && !S.ckpt)) return;
+  if (S.worker) { S.worker.terminate(); S.worker = null; }  // switching models: start a fresh engine
+  S.ready = false; S.busy = true;
+  S.model = S.src === 'file' ? 'file:' + S.ckpt.name + S.ckpt.size : 'hosted';
+  syncRun();
   $('m-status').className = 'status'; $('m-status').textContent = 'Starting…';
-  $('m-prog').hidden = false;
+  $('m-prog').hidden = false; $('m-prog').firstElementChild.style.width = '0%';
   S.worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
   S.worker.onerror = (e) => workerError({ during: S.ready ? 'run' : 'load', message: e.message || 'the worker script could not start' });
   S.worker.onmessage = (e) => onWorker(e.data);
-  S.worker.postMessage({ type: 'load', ep: $('ep').value });
-};
+  S.worker.postMessage({ type: 'load', ep: $('ep').value, file: S.src === 'file' ? S.ckpt : null });
+}
+$('load').onclick = startLoad;
 let stageT = 0;
 function onWorker(m) {
   if (m.type === 'progress') {
     if (m.phase === 'download') {
       $('m-prog').firstElementChild.style.width = `${(100 * m.loaded / m.total).toFixed(1)}%`;
       $('m-status').textContent = `Downloading weights: ${mb(m.loaded)} of ${mb(m.total)} MB${m.cached ? ` (${mb(m.cached)} MB from this browser's cache)` : ''}`;
+    } else if (m.phase === 'build') {
+      $('m-prog').firstElementChild.style.width = `${(100 * m.loaded / m.total).toFixed(1)}%`;
+      $('m-status').textContent = `${m.source === 'file' ? 'Reading weights from model.pt' : 'Unpacking weights'}: ${mb(m.loaded)} of ${mb(m.total)} MB`;
     } else $('m-status').textContent = m.label + '…';
   } else if (m.type === 'ready') {
     S.ready = true; S.busy = false; S.gpu = m.gpu; S.ep = m.ep;
     $('m-prog').hidden = true;
-    $('m-info').textContent = m.ep === 'webgpu' ? `Loaded on WebGPU: ${m.gpu.name}.` : `Loaded on the CPU (WebAssembly, ${m.threads} thread${m.threads > 1 ? 's' : ''}). Each photo will take several minutes.`;
-    $('m-status').textContent = `Ready in ${m.seconds.toFixed(0)} s, ${m.cachedBytes ? 'weights partly or fully from cache' : `download took ${m.downloadSeconds.toFixed(0)} s`}.`;
-    if (m.ep === 'webgpu' && m.gpu) for (const b of $('res').children) {
-      const t = +b.dataset.t, need = 16 * (t + 1) ** 2 * 4;
-      if (need > m.gpu.maxBinding) { b.disabled = true; b.title = `Needs ${mb(need)} MB storage buffers; this GPU allows ${mb(m.gpu.maxBinding)} MB`; if (S.tokens === t) { S.tokens = 1200; for (const x of $('res').children) x.setAttribute('aria-pressed', +x.dataset.t === 1200); } }
+    S.arch = m.name;
+    const what = `${m.name}, ${m.precision === 'fp32' ? 'full-precision official weights' : '8-bit weights'}`;
+    $('m-info').textContent = m.ep === 'webgpu' ? `Loaded ${what} on WebGPU: ${m.gpu.name}.` : `Loaded ${what} on the CPU (WebAssembly, ${m.threads} thread${m.threads > 1 ? 's' : ''}). Each photo will take several minutes.`;
+    $('m-status').textContent = `Ready in ${m.seconds.toFixed(0)} s${m.precision === 'fp32' ? '' : `, ${m.cachedBytes ? 'weights partly or fully from cache' : `download took ${m.downloadSeconds.toFixed(0)} s`}`}.`;
+    for (const b of $('res').children) {
+      const t = +b.dataset.t, need = bufferNeed(m, t);
+      const off = m.ep === 'webgpu' && m.gpu && need > Math.min(m.gpu.maxBinding, m.gpu.maxBuffer);
+      b.disabled = off;
+      b.title = off ? `Needs ${mb(need)} MB in one GPU buffer; this GPU allows ${mb(m.gpu.maxBinding)} MB` : `${nf.format(t)} tokens`;
     }
+    if ($('res').querySelector(`[data-t="${S.tokens}"]`).disabled) setTokens(Math.max(...[...$('res').children].filter((b) => !b.disabled).map((b) => +b.dataset.t), 1200));
     if (m.ep === 'wasm') { S.passes = 1; for (const x of $('passes').children) x.setAttribute('aria-pressed', +x.dataset.p === 1); }
     syncRun();
     if (S.rgba) run();
@@ -556,7 +631,7 @@ function onWorker(m) {
     S.busy = false;
     const lis = $('stages').children;
     for (const li of lis) if (li.classList.contains('on')) { li.classList.remove('on'); li.lastElementChild.textContent = secs(performance.now() - stageT); }
-    $('r-status').textContent = `Done: ${m.W} × ${m.H} map from ${nf.format(m.bh * m.bw)} tokens in ${secs(m.time.total + m.time.post)}.`;
+    $('r-status').textContent = `Done: ${m.W} × ${m.H}${m.W !== m.nativeW ? ` (from a ${m.nativeW} × ${m.nativeH} model map)` : ''}, ${nf.format(m.bh * m.bw)} tokens, ${S.arch}, in ${secs(m.time.total + m.time.post)}.`;
     S.photo = S.runPhoto || S.photo;
     setResult({ ...m, sample: false });
     S.photo = S.curPhoto;
@@ -567,15 +642,16 @@ function run() {
   if (!S.ready || S.busy || !S.rgba) return;
   S.busy = true; syncRun();
   const fov = parseFloat($('fov').value);
-  const names = ['Preparing image', 'DINOv2 encoder + heads', ...Array.from({ length: S.passes }, (_, i) => `Sparse 3D refinement ${i + 1}/${S.passes}`), 'Focal length and depth shift'];
+  const full = $('full').checked;
+  const names = ['Preparing image', 'DINOv2 encoder + heads', ...Array.from({ length: S.passes }, (_, i) => `Sparse 3D refinement ${i + 1}/${S.passes}`), full ? 'Resize to the photo, focal length and depth shift' : 'Focal length and depth shift'];
   $('stages').innerHTML = names.map((l) => `<li><span>${l}</span><span></span></li>`).join('');
   $('r-status').className = 'status';
   const [bh, bw] = tokenGrid(S.ph, S.pw, S.tokens);
-  $('r-status').textContent = `Running at ${16 * bw} × ${16 * bh}${S.ep === 'webgpu' ? '. The first run also compiles GPU shaders, so later runs are faster.' : '.'}`;
+  $('r-status').textContent = `Running at ${16 * bw} × ${16 * bh}${full ? `, output ${S.pw} × ${S.ph}` : ''}${S.ep === 'webgpu' ? '. The first run also compiles GPU shaders, so later runs are faster.' : '.'}`;
   S.runPhoto = S.photo;
   const copy = new Uint8ClampedArray(S.rgba);
   stageT = performance.now();
-  S.worker.postMessage({ type: 'run', rgba: copy.buffer, width: S.pw, height: S.ph, tokens: S.tokens, steps: S.passes, fovX: fov > 0 && fov < 180 ? fov : null }, [copy.buffer]);
+  S.worker.postMessage({ type: 'run', rgba: copy.buffer, width: S.pw, height: S.ph, tokens: S.tokens, steps: S.passes, fovX: fov > 0 && fov < 180 ? fov : null, full }, [copy.buffer]);
 }
 $('run').onclick = run;
 if (!('gpu' in navigator)) $('ep').options[0].textContent = 'Auto: no WebGPU here, CPU';

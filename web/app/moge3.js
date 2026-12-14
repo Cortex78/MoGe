@@ -1,4 +1,4 @@
-// MoGe-3 (ViT-L) in the browser: onnxruntime-web for the networks, JS for everything else.
+// MoGe-3 (ViT-L or ViT-G) in the browser: onnxruntime-web for the networks, JS for everything else.
 //
 // Pipeline (mirrors MoGeModel v3 forward() + infer(); see web/tools/pipeline_py.py):
 //   1. resize the image to the 14 x token grid with PyTorch's antialiased bilinear filter
@@ -7,7 +7,13 @@
 //   4. refine_steps x { voxelize log z, build sparse index tables, refiner.onnx, log z += delta }
 //   5. post-processing: recover focal & shift (MINPACK Levenberg-Marquardt, as scipy),
 //      re-project, metric scale, mask
-// Everything runs at the model's native output resolution (16 * token grid).
+// The networks run at the model's native resolution (16 * token grid); upsampleRaw() then resizes to
+// the photo's size before step 5, as the official infer() does.
+//
+// Weights come either from the hosted 8-bit packing (packedFiller) or from the user's own copy of the
+// official checkpoint (checkpointFiller over ckpt.js), placed by the manifest that export_arch.py writes.
+
+import { stridedCopy } from './ckpt.js';
 
 const F = Math.fround;
 
@@ -23,6 +29,8 @@ function halfTable() {
   }
   return HALF;
 }
+
+export { stridedCopy };
 
 /** Decode one packed tensor (see web/tools/pack_weights.py) into out[at .. at + numel). */
 export function decodeTensor(t, packed, out, at, defaultGroup = 64) {
@@ -59,11 +67,51 @@ export function decodeTensor(t, packed, out, at, defaultGroup = 64) {
   }
 }
 
-/** fp32 external-data buffer of one graph ('dense' | 'refiner'), or the positional embedding ('pos_embed'). */
-export function decodeModel(manifest, packed, key) {
-  const out = new Float32Array(key === 'pos_embed' ? manifest.tensors.find((t) => t.model === key).numel : manifest.models[key].bytes / 4);
-  for (const t of manifest.tensors) if (t.model === key) decodeTensor(t, packed, out, t.offset / 4, manifest.group);
+/** The positional embedding packed with the hosted weights. */
+export function decodePosEmbed(manifest, packed) {
+  const t = manifest.posEmbed?.packed !== undefined ? manifest.posEmbed : manifest.tensors.find((x) => x.model === 'pos_embed');
+  const out = new Float32Array(t.numel);
+  decodeTensor(t, packed, out, 0, manifest.group);
   return out;
+}
+
+/** Fill a tensor from the hosted packed weights. */
+export const packedFiller = (manifest, packed) => (t, out, at) => decodeTensor(t, packed, out, at, manifest.group);
+
+/** Fill a tensor from an official checkpoint (ckpt.js openCheckpoint) through its src view. */
+export function checkpointFiller(ck, extras = null) {
+  let key = null, src = null;
+  return async (t, out, at) => {
+    if (t.extra !== undefined) { out.set(new Float32Array(extras.buffer, extras.byteOffset + t.extra, t.numel), at); return; }
+    const s = t.src;
+    if (s.key !== key) { src = null; src = await ck.read(s.key); key = s.key; }
+    stridedCopy(src, s.off, s.shape, s.strides, out, at);
+  };
+}
+
+/**
+ * External-data files of one graph ('dense' | 'refiner'): [{ path, data: Uint8Array }], each
+ * tensor written by fill(tensor, Float32Array, elementOffset). Files are at most 1 GiB, as
+ * onnxruntime-web addresses external data with 32-bit offsets.
+ */
+export async function buildFiles(manifest, key, fill, onBytes = () => {}) {
+  const m = manifest.models[key], files = m.files || [{ name: m.data, bytes: m.bytes }], out = [];
+  for (let f = 0; f < files.length; f++) {
+    const buf = new Float32Array(files[f].bytes / 4);
+    for (const t of manifest.tensors) {
+      if (t.model !== key || (t.file ?? 0) !== f) continue;
+      await fill(t, buf, t.offset / 4);
+      onBytes(4 * t.numel);
+    }
+    out.push({ path: files[f].name, data: new Uint8Array(buf.buffer) });
+  }
+  return out;
+}
+
+/** Largest GPU buffer (bytes) a run at numTokens needs, from the manifest's architecture numbers. */
+export function bufferNeed(manifest, numTokens) {
+  const L = manifest.limits, t = numTokens + 1;
+  return Math.max(L.perToken * numTokens, 4 * L.headGroup * t * t, 4 * L.mlp * t);
 }
 
 // ---------------------------------------------------------------- preprocessing
@@ -418,6 +466,45 @@ export function recoverFocalShift(pts, mask, H, W, focal = null, size = 64) {
 
 // ---------------------------------------------------------------- post-processing
 
+/** F.interpolate(x, (oh, ow), mode='bilinear', align_corners=False) of one (h, w) plane. */
+export function resizeBilinear(src, h, w, oh, ow, out = new Float32Array(oh * ow)) {
+  const sy = F(h / oh), sx = F(w / ow);
+  const x0 = new Int32Array(ow), x1 = new Int32Array(ow), lx = new Float32Array(ow), hx = new Float32Array(ow);
+  for (let x = 0; x < ow; x++) {
+    const r = Math.max(F(F(sx * F(x + 0.5)) - 0.5), 0), i = Math.min(Math.floor(r), w - 1);
+    x0[x] = i; x1[x] = i < w - 1 ? i + 1 : i; lx[x] = Math.min(Math.max(F(r - i), 0), 1); hx[x] = F(1 - lx[x]);
+  }
+  for (let y = 0; y < oh; y++) {
+    const r = Math.max(F(F(sy * F(y + 0.5)) - 0.5), 0), i = Math.min(Math.floor(r), h - 1);
+    const ly = Math.min(Math.max(F(r - i), 0), 1), hy = F(1 - ly), a = i * w, b = (i < h - 1 ? i + 1 : i) * w, o = y * ow;
+    for (let x = 0; x < ow; x++) {
+      const p = x0[x], q = x1[x];
+      out[o + x] = F(F(hy * F(F(hx[x] * src[a + p]) + F(lx[x] * src[a + q]))) + F(ly * F(F(hx[x] * src[b + p]) + F(lx[x] * src[b + q]))));
+    }
+  }
+  return out;
+}
+
+/**
+ * The official infer() output size: resize (u, v, log z) of every step, the mask logit and the raw
+ * normal to (oh, ow) with bilinear interpolation, as MoGeModel.forward does, before finalize().
+ */
+export function upsampleRaw(raw, oh, ow) {
+  const { H, W } = raw, n = H * W, m = oh * ow;
+  const up = (a, at = 0) => resizeBilinear(at ? a.subarray(at, at + n) : a, H, W, oh, ow);
+  const logit = up(raw.maskLogit), maskProb = new Float32Array(m);
+  for (let i = 0; i < m; i++) maskProb[i] = F(1 / (1 + Math.exp(-logit[i])));
+  const nx = up(raw.normalRaw, 0), ny = up(raw.normalRaw, n), nz = up(raw.normalRaw, 2 * n), normal = new Float32Array(3 * m);
+  for (let i = 0; i < m; i++) {
+    const len = Math.max(Math.sqrt(nx[i] * nx[i] + ny[i] * ny[i] + nz[i] * nz[i]), 1e-12);
+    normal[3 * i] = F(nx[i] / len); normal[3 * i + 1] = F(ny[i] / len); normal[3 * i + 2] = F(nz[i] / len);
+  }
+  return {
+    ...raw, H: oh, W: ow, u: up(raw.u), v: up(raw.v), maskProb, normal,
+    logzSteps: raw.logzSteps.map((z) => up(z)), maskLogit: null, normalRaw: null,
+  };
+}
+
 /**
  * Turn one refinement step into camera-space geometry (MoGeModel v3 infer()).
  * raw: { logz, u, v (Float32Array H*W), maskProb, metricScale, H, W, ar }
@@ -490,26 +577,25 @@ export class MoGe3 {
   }
 
   /**
-   * Build both sessions from the packed weights. Each graph's fp32 buffer is decoded just before its
-   * session is created and dropped right after, so only one lives at a time.
-   * graphs: { dense, refiner } Uint8Array; packed: Uint8Array of all chunks; ep: 'webgpu' | 'wasm'
+   * Build both sessions. fill(tensor, out, at) writes each initializer (packedFiller or
+   * checkpointFiller); a graph's external data exists only until its session is created.
+   * graphs: { dense, refiner } Uint8Array; posEmbed: { data, shape }; ep: 'webgpu' | 'wasm'
    */
-  static async create(ort, manifest, graphs, packed, ep = 'webgpu', { onStage = () => {}, options = {} } = {}) {
+  static async create(ort, manifest, graphs, fill, posEmbed, ep = 'webgpu', { onStage = () => {}, onBytes = () => {}, options = {} } = {}) {
     const sessions = {};
     for (const key of ['refiner', 'dense']) {
       onStage('decode', key);
-      let data = new Uint8Array(decodeModel(manifest, packed, key).buffer);
+      let files = await buildFiles(manifest, key, fill, onBytes);
       onStage('session', key);
       sessions[key] = await ort.InferenceSession.create(graphs[key], {
         executionProviders: [ep],
         graphOptimizationLevel: 'all',
-        externalData: [{ path: manifest.models[key].data, data }],
+        externalData: files.map((f) => ({ path: f.path, data: f.data })),
         ...options,
       });
-      data = null;
+      files = null;
     }
-    const pe = manifest.tensors.find((t) => t.model === 'pos_embed');
-    return new MoGe3(ort, sessions, decodeModel(manifest, packed, 'pos_embed'), pe.shape);
+    return new MoGe3(ort, sessions, posEmbed.data, posEmbed.shape);
   }
 
   /** rgba: Uint8(Clamped)Array (h, w, 4). Returns raw per-step predictions; use finalize() for geometry. */
@@ -558,8 +644,9 @@ export class MoGe3 {
       normal[3 * i] = F(a / len); normal[3 * i + 1] = F(b / len); normal[3 * i + 2] = F(c / len);
     }
     const metricScale = F(Math.exp(d.scale.data[0]));
+    const maskLogit = m.slice(0, n), normalRaw = nr.slice(0, 3 * n);
     for (const t of Object.values(d)) t.dispose?.();
     time.total = performance.now() - t0;
-    return { H, W, ar, bh, bw, u, v, logzSteps, maskProb, normal, metricScale, time };
+    return { H, W, ar, bh, bw, u, v, logzSteps, maskProb, maskLogit, normal, normalRaw, metricScale, time };
   }
 }
