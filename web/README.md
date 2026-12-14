@@ -29,11 +29,54 @@ are never hosted.
 `app/index.html` is a full-screen workspace in the ENSIO OS style (Bleu ENSIO desk with
 its survey grid, square corners, 1 px rules, mono capital labels, one signal action at
 a time). The 3D view and the 2D maps fill the window; every control floats above it:
-the top bar (views, windows), the readouts, the Model, Photo and Run windows, the About
-window and the view bar with the depth scale. The 3D camera and the 2D maps are centred
+the top bar (views, windows), the readouts, the Model, Photo and Run windows, the
+Analysis, Export and About windows and the view bar with the depth scale. The 3D camera and the 2D maps are centred
 in whatever part of the workspace no panel covers. H hides every panel; the button at
 the end of the top bar (or F) puts the page in full screen where the browser allows it;
 on narrow screens the windows open one at a time as bottom sheets.
+
+## Refinement passes
+
+The Run window offers 0 to 5 passes of the sparse 3D refiner (the official default is
+3; `refine_steps` accepts any count). Each pass only updates the previous pass's
+depth, so one run with 5 passes also gives the depth after 0, 1, 2, 3 and 4 passes;
+the Refinement view and the step buttons show each of them.
+
+## Analysis
+
+The Analysis window runs a whole study and writes a comparison review:
+
+- **Photos**: the current photo (single) or a batch. Each photo can have a measured
+  depth map (EXR, float TIFF, NPY, PFM in metres; 16-bit PNG, TIFF or NPY in mm,
+  1/256 m or 0.1 mm), at any size, paired by name in a batch (`room.jpg` with
+  `room.exr`, `room_depth.png` or `room-gt.tiff`). `app/depthio.js` reads them
+  (EXR: none, RLE, ZIPS, ZIP; TIFF: none, LZW, Deflate, PackBits, predictors 2 and 3,
+  strips or tiles).
+- **Models**: ViT-G and ViT-L from `model.pt` (picked here, chosen in the Model window
+  or kept in the browser) and the hosted 8-bit ViT-L, loaded one after another, most
+  capable first, each in a fresh worker. The Model window's engine is stopped meanwhile.
+- **Resolutions**: any of the six presets. Each photo x resolution is one 5-pass run,
+  measured at passes 0 to 5. A resolution that needs a larger GPU buffer than the GPU
+  allows is skipped and listed. An optional warm-up run before each timed run keeps GPU
+  program building out of the times.
+
+`app/metrics.js` measures every run in the worker, at full resolution: median depth,
+field of view, depth-edge share, normal consistency (the angle between the normal head
+and the surface the depth map itself describes; needs no reference), the change each
+pass makes, and, against ground truth, AbsRel, RMSE, RMSE log, δ < 1.25 and the same
+after median scale alignment. Runs of one photo share a sample grid, on which the page
+compares them three ways: against the overall reference (the most capable model's
+highest setting), against each model's own highest setting, and relatively (pass to
+pass, resolution to the next higher one, 8-bit to full-precision ViT-L, ViT-L to ViT-G).
+
+The review shows findings in words (the fastest setting within 1% and 0.5% of the
+highest one, where refinement settles, the setting closest to ground truth), a
+resolution x pass heat map for any measure with maps of the chosen cell, charts
+(change per pass, accuracy against time with its Pareto front, model against model,
+ground-truth error by resolution), every number in a table, and a batch's mean. It
+saves as a self-contained HTML report, a CSV table or the full JSON data.
+`tools/metrics_check.mjs` and `tools/metrics_check.py` check the measures against an
+independent NumPy implementation.
 
 ## Export
 
@@ -159,6 +202,10 @@ node web/tools/run_node.mjs --ort <onnxruntime-web>/dist/ort.node.min.mjs --site
 # then check them against the official code path
 node web/tools/export_check.mjs /home/user/build/site/sample/office.txt colors.rgba texture.png /home/user/build/export
 python -I web/tools/export_check.py /home/user/build/site/sample/office.txt colors.rgba /home/user/build/export
+# analysis measures against an independent NumPy version, and the depth-file readers against OpenCV / tifffile files
+node web/tools/metrics_check.mjs /home/user/build/site/sample/office.txt /home/user/build/metrics
+python -I web/tools/metrics_check.py /home/user/build/site/sample/office.txt /home/user/build/metrics
+python -I web/tools/depthio_files.py /home/user/build/depthio && node web/tools/depthio_check.mjs /home/user/build/depthio
 ```
 
 Serve `site/` from any static host (or `python -m http.server`) on HTTPS or localhost:

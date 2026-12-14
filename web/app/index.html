@@ -190,11 +190,79 @@ td.n,th.n{text-align:right;white-space:nowrap;font-family:var(--mono);font-size:
 .xrow{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 .credit{font-size:12.5px;color:var(--ink3);border-top:1px solid var(--ln);padding-top:12px;margin-top:16px}
 
-/* panels hidden: only the brand bar and a way back */
-body.bare #dock,body.bare #readout,body.bare #viewbar,body.bare #w-info,body.bare #w-export,body.bare #wins,body.bare #badge{display:none!important}
+/* analysis window */
+:root{--m-vitg:#E72E8A;--m-vitl:#1E7FD0;--m-int8:#B07800;--res-ramp:#84b9f3,#519ced,#257de0,#1b64be,#14509e,#0b3670;--hm0:#eef3fa;--hm1:#143C6D}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--m-vitg:#E85A9F;--m-vitl:#3F98EA;--m-int8:#C38E0C;--res-ramp:#2a7fc0,#3a9ad8,#58b4ea,#84ccf2,#b3e0f8,#e6f5fd;--hm0:#163a62;--hm1:#d9e9fa}}
+:root[data-theme=dark]{--m-vitg:#E85A9F;--m-vitl:#3F98EA;--m-int8:#C38E0C;--res-ramp:#2a7fc0,#3a9ad8,#58b4ea,#84ccf2,#b3e0f8,#e6f5fd;--hm0:#163a62;--hm1:#d9e9fa}
+#w-analysis{width:min(1040px,calc(100% - var(--dl) - var(--g)))}
+#w-analysis .body{padding:12px 18px 18px}
+#w-analysis p,#w-analysis li{max-width:96ch}
+.a-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px}
+.a-head .status{margin:0}
+.a-models,.a-list{display:grid;border-top:1px solid var(--ln);margin:4px 0 6px}
+.a-model{display:grid;grid-template-columns:minmax(0,13em) minmax(0,1fr) auto;gap:2px 12px;align-items:center;min-height:40px;border-bottom:1px solid var(--ln)}
+.a-model small,.a-gtl,.a-item small{font-size:12.5px;line-height:1.4;color:var(--ink2)}
+.a-model i,#a-f-model i{display:inline-block;width:10px;height:10px;background:var(--c);margin-right:2px;flex:none}
+#a-f-model button{display:inline-flex;align-items:center;gap:7px}
+#a-f-model button[aria-pressed=true] i{box-shadow:0 0 0 2px var(--pane)}
+.a-res{display:flex;flex-wrap:wrap;gap:0 20px}
+.a-res em{font:500 11px/1 var(--mono);font-style:normal;color:var(--ink3)}
+.a-item{display:grid;grid-template-columns:64px minmax(0,1fr) auto;gap:10px;align-items:center;padding:6px 0;border-bottom:1px solid var(--ln);font-size:13px}
+.a-item img{width:64px;height:44px;object-fit:cover;border:1px solid var(--ln2);background:var(--pane2)}
+.a-gtl .err,.a-item .err{color:var(--errt)}
+.a-log{list-style:none;margin:10px 0 0;padding:0;max-height:200px;overflow-y:auto;font:500 11.5px/1.5 var(--mono);color:var(--ink2)}
+.a-log li{padding:4px 0;border-bottom:1px solid var(--ln)}
+.a-log b{color:var(--ink);font-weight:600}
+.a-filters{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;margin:12px 0 4px}
+.a-f{display:inline-flex;gap:8px;align-items:center;margin:0 0 8px}
+.a-f select{max-width:min(560px,100%)}
+.a-find{padding-left:18px;margin:0}
+.a-find li{font-size:13.5px;line-height:1.5;margin:0 0 8px}
+.a-find b{color:var(--ink)}
+.a-scrollx{overflow-x:auto}
+.a-heat{width:auto;border-collapse:separate;border-spacing:2px}
+.a-heat th{border:0;padding:4px 8px 4px 0;white-space:nowrap;vertical-align:middle}
+.a-heat td{border:0;padding:0}
+.a-heat td button{display:block;width:100%;min-width:88px;min-height:32px;padding:0 9px;border:0;font:500 12px/1 var(--mono);text-align:right;cursor:pointer}
+.a-heat td button[aria-pressed=true]{outline:2px solid var(--sig);outline-offset:-2px}
+.a-heat td button:focus-visible{outline:2px solid var(--sig);outline-offset:1px}
+.a-heat td.na{font:500 12px/32px var(--mono);color:var(--ink3);text-align:center}
+.a-ramp{display:inline-block;width:110px;height:10px;margin:0 6px;vertical-align:-1px;background:linear-gradient(90deg,var(--hm0),var(--hm1));border:1px solid var(--ln2)}
+.a-maps{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:12px;margin-bottom:8px}
+.a-maps figure{margin:0}
+.a-maps img{display:block;width:100%;image-rendering:pixelated;border:1px solid var(--ln2);background:repeating-conic-gradient(var(--pane2) 0 25%,var(--pane) 0 50%) 0 0/12px 12px}
+.a-maps figcaption{font:500 10.5px/1.3 var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--ink2);margin-top:5px}
+.a-maps small{display:block;text-transform:none;letter-spacing:0;color:var(--ink3)}
+.a-dl{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 18px;font-size:13px;margin:4px 0 10px;max-width:760px}
+.a-dl dt,.a-dl dd{padding:4px 0;border-bottom:1px solid var(--ln)}
+.a-dl dt{color:var(--ink2)}
+.a-dl dd{margin:0;font:500 12px/1.5 var(--mono);text-align:right;color:var(--ink)}
+.a-mdl{display:grid;grid-template-columns:minmax(0,12em) minmax(0,1fr);gap:8px 18px;font-size:13px}
+.a-mdl dt{font-weight:600;color:var(--ink)}
+.a-mdl dd{margin:0;color:var(--ink2)}
+.a-chart{margin:2px 0 4px}
+.a-svg{display:block;max-width:100%;height:auto;overflow:visible}
+.a-leg{display:flex;flex-wrap:wrap;gap:6px 18px;font:500 11px/1.2 var(--mono);color:var(--ink2);margin:0 0 6px}
+.a-leg s{display:inline-block;width:10px;height:10px;margin-right:7px;vertical-align:-1px}
+.a-leg s.line{width:16px;height:2px;vertical-align:3px}
+.a-tip{position:fixed;z-index:1000;pointer-events:none;max-width:360px;padding:8px 11px;background:var(--pane);color:var(--ink);border:1px solid var(--ln2);border-top:2px solid var(--sig);box-shadow:var(--shadow);font:500 11.5px/1.5 var(--mono)}
+.a-tip[hidden]{display:none}
+.a-tip i{display:block;font-style:normal;font-size:10.5px;letter-spacing:.06em;text-transform:uppercase;color:var(--ink2);margin-bottom:3px}
+.a-tip span{display:block}
+.a-tip s{display:inline-block;width:8px;height:8px;margin-right:7px}
+.a-scroll{overflow:auto;max-height:440px;border-top:1px solid var(--ln)}
+.a-tab th{position:sticky;top:0;background:var(--pane);white-space:nowrap;text-align:right}
+.a-tab td{font:500 12px/1.3 var(--mono);text-align:right;white-space:nowrap;padding:5px 8px}
+.a-tab td:first-child,.a-tab th:first-child{text-align:left}
+.a-method summary{cursor:pointer;font:500 10.5px/1 var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--ink2);margin:20px 0 10px;min-height:24px}
 
-@media (max-width:1439px){.brand span{display:none}}
-@media (max-width:1279px){#badge{display:none}.top{gap:10px}.top .seg>button{padding:0 9px}.top .btn.ghost{padding-inline:9px}}
+/* panels hidden: only the brand bar and a way back */
+body.bare #dock,body.bare #readout,body.bare #viewbar,body.bare #w-info,body.bare #w-export,body.bare #w-analysis,body.bare #wins,body.bare #badge{display:none!important}
+
+@media (max-width:1599px){.brand span{display:none}}
+@media (max-width:1359px){#badge{display:none}}
+@media (max-width:1279px){.top{gap:10px}.top .seg>button{padding:0 9px}.top .btn.ghost{padding-inline:9px}}
+@media (max-width:1023px){.top{gap:8px}.top .seg>button{padding:0 7px;letter-spacing:.03em}.top .btn.ghost{padding-inline:7px}}
 @media (max-width:899px){
   :root{--g:8px}
   .top{flex-wrap:wrap;gap:8px;padding:5px 5px 5px 10px}
@@ -211,6 +279,8 @@ body.bare #dock,body.bare #readout,body.bare #viewbar,body.bare #w-info,body.bar
   .viewbar{left:var(--g)}
   .info{top:auto;left:var(--g);width:auto;max-height:72%}
   #w-export{top:auto;bottom:var(--g);width:auto}
+  #w-analysis{top:calc(var(--tb) + var(--g));max-height:none}
+  .a-model{grid-template-columns:minmax(0,1fr) auto}.a-model small{grid-column:1/-1;grid-row:2}
   #wins>button{padding:0 7px}
   .readout,.viewbar{right:var(--g)}
 }
@@ -306,6 +376,11 @@ body.bare #dock,body.bare #readout,body.bare #viewbar,body.bare #w-info,body.bar
   </section>
 </aside>
 
+<section class="fl info ticks" id="w-analysis" aria-labelledby="h-analysis" hidden>
+  <header class="band"><h2 id="h-analysis">Analysis</h2><button class="x" data-w="analysis" aria-label="Close the analysis window" title="Close the analysis window">×</button></header>
+  <div class="body"></div>
+</section>
+
 <section class="fl info ticks" id="w-export" aria-labelledby="h-export" hidden>
   <header class="band"><h2 id="h-export">Export</h2><button class="x" data-w="export" aria-label="Close the export window" title="Close the export window">×</button></header>
   <div class="body">
@@ -380,12 +455,13 @@ body.bare #dock,body.bare #readout,body.bare #viewbar,body.bare #w-info,body.bar
 <script type="module">
 import { tokenGrid, depthEdges, bufferNeed } from './moge3.js';
 import { exr, tiffF32, depthMapEdge, pointMap, meshFromMap, plyPoints, glb, zipStore } from './export.js';
+import { initAnalysis, refreshAnalysis } from './analysis.js';
 {
 const $ = (id) => document.getElementById(id);
 const nf = new Intl.NumberFormat();
 const TABS = [['3d', '3D'], ['depth', 'Depth'], ['normal', 'Normals'], ['mask', 'Mask'], ['refine', 'Refinement'], ['photo', 'Photo']];
-const WINS = [['model', 'Model'], ['photo', 'Photo'], ['run', 'Run'], ['export', 'Export'], ['info', 'About']];
-const RIGHT = ['export', 'info'];  // the right-hand windows share one place
+const WINS = [['model', 'Model'], ['photo', 'Photo'], ['run', 'Run'], ['analysis', 'Analysis'], ['export', 'Export'], ['info', 'About']];
+const RIGHT = ['analysis', 'export', 'info'];  // the right-hand windows share one place
 const RES = [['Low', 1200], ['Medium', 1800], ['High', 2400], ['Ultra', 3600], ['Extreme', 6400], ['Max', 10000]];
 const TRAINED = 3600, MAXPX = 4096, MAX3D = 3e6;
 const ARCH = { vitl: 'ViT-Large', vitg: 'ViT-Giant' };
@@ -398,7 +474,7 @@ const HINTS = {
   photo: 'Click two points to measure the distance between them',
 };
 const S = { R: null, step: 0, tab: '3d', photo: null, rgba: null, pw: 0, ph: 0, worker: null, ready: false, busy: false, tokens: 1200, passes: 3, measure: [], gpu: null, ep: null, src: 'hosted', ckpt: null, ckptStored: false, model: null, free: { l: 12, t: 80, r: 12, b: 12 } };
-const narrow = matchMedia('(max-width: 899px)');
+const narrow = matchMedia('(max-width: 899px)'), short = matchMedia('(max-width: 1099px)');  // short: the top bar's labels shrink
 
 // ---------- small helpers
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -419,7 +495,7 @@ $('tabs').innerHTML = TABS.map(([k, l]) => `<button role="tab" id="tab-${k}" dat
 $('wins').innerHTML = WINS.map(([k, l]) => `<button data-w="${k}" aria-pressed="false" aria-controls="w-${k}">${l}</button>`).join('');
 $('res').innerHTML = RES.map(([l, t]) => `<button data-t="${t}" aria-pressed="${t === S.tokens}" title="${nf.format(t)} tokens">${l}</button>`).join('');
 resNote();
-$('passes').innerHTML = [0, 1, 2, 3].map((p) => `<button data-p="${p}" aria-pressed="${p === S.passes}">${p}</button>`).join('');
+$('passes').innerHTML = [0, 1, 2, 3, 4, 5].map((p) => `<button data-p="${p}" aria-pressed="${p === S.passes}">${p}</button>`).join('');
 $('tabs').onclick = (e) => { const b = e.target.closest('button'); if (b) setTab(b.dataset.k); };
 $('res').onclick = (e) => { const b = e.target.closest('button'); if (!b || b.disabled) return; setTokens(+b.dataset.t); };
 function setTokens(t) {
@@ -445,13 +521,14 @@ function openWin(k, on) {
   if (on && narrow.matches) for (const [o] of WINS) if (o !== k) $('w-' + o).hidden = true;  // phones: one sheet at a time
   if (on && RIGHT.includes(k)) for (const o of RIGHT) if (o !== k) $('w-' + o).hidden = true;
   if (on && k === 'export') syncExport();
+  if (on && k === 'analysis') refreshAnalysis();
   if (on) document.body.classList.remove('bare');
   syncWins(); layout();
 }
 function syncWins() {
   for (const b of $('wins').children) b.setAttribute('aria-pressed', !$('w-' + b.dataset.w).hidden);
   const bare = document.body.classList.contains('bare');
-  $('bare').textContent = narrow.matches ? (bare ? 'Show' : 'Hide') : bare ? 'Show panels' : 'Hide panels';
+  $('bare').textContent = narrow.matches || short.matches ? (bare ? 'Show' : 'Hide') : bare ? 'Show panels' : 'Hide panels';
 }
 $('wins').onclick = (e) => { const b = e.target.closest('button'); if (b) openWin(b.dataset.w, $('w-' + b.dataset.w).hidden); };
 for (const x of document.querySelectorAll('.band .x')) x.onclick = () => openWin(x.dataset.w, false);
@@ -490,6 +567,7 @@ document.addEventListener('keydown', (e) => {
 });
 for (const [k] of WINS) $('w-' + k).hidden = narrow.matches || RIGHT.includes(k);
 syncWins();
+short.addEventListener('change', () => syncWins());
 narrow.addEventListener('change', () => { if (narrow.matches) for (const [k] of WINS) $('w-' + k).hidden = true; else for (const k of ['model', 'photo', 'run']) $('w-' + k).hidden = false; syncWins(); layout(); });
 
 function layout() {
@@ -516,7 +594,7 @@ function layout() {
   fit3d();
 }
 const layRO = new ResizeObserver(() => layout());
-for (const id of ['top', 'readout', 'viewbar', 'dock', 'w-info', 'w-export']) layRO.observe($(id));
+for (const id of ['top', 'readout', 'viewbar', 'dock', 'w-info', 'w-export', 'w-analysis']) layRO.observe($(id));
 addEventListener('resize', layout);
 
 function setTab(k) {
@@ -789,6 +867,7 @@ async function usePhoto(blob, name) {
   $('thumb-l').textContent = `${name} · ${w} × ${h}${k < 1 ? ` (scaled from ${bmp.width} × ${bmp.height})` : ''}`;
   resNote();
   syncRun();
+  if (!$('w-analysis').hidden) refreshAnalysis();
   if (S.ready && !S.busy) run();
 }
 $('file').onchange = () => { const f = $('file').files[0]; if (f) usePhoto(f, f.name); $('file').value = ''; };
@@ -1122,6 +1201,28 @@ $('x-zip').onclick = () => exporting(async (note) => {
   }
   const zip = await zipStore(files, (k, f) => note(`Packing ${f} (${k + 1} of ${files.length})…`));
   return [`moge3-${stemOf(R.name)}${s < R.steps ? '-pass' + s : ''}.zip`, zip];
+});
+
+// ---------- the Analysis window (analysis.js): it borrows the photo, the chosen weights and the save helpers
+initAnalysis({
+  $, esc, nf, RES, MAXPX,
+  current: () => (S.rgba ? { rgba: S.rgba, w: S.pw, h: S.ph, name: S.photoName, thumb: $('thumb').src } : null),
+  stored: () => S.stored || [],
+  picked: () => S.ckpt || null,
+  ep: () => $('ep').value,
+  hasGpu: () => 'gpu' in navigator,
+  full: () => $('full').checked,
+  // one model in memory at a time: the analysis runs its own engine, so the Model window's is stopped
+  suspend: () => {
+    if (S.worker) { S.worker.terminate(); S.worker = null; }
+    S.ready = false; S.busy = true; S.model = null;
+    $('m-prog').hidden = true; $('m-status').className = 'status';
+    $('m-info').textContent = 'Unloaded: the Analysis window is running its own models.';
+    $('m-status').textContent = '';
+    syncRun();
+  },
+  resume: () => { S.busy = false; $('m-info').textContent = 'Not loaded: the analysis has finished. Load a model to run photos here again.'; syncRun(); },
+  saveBlob, saveError,
 });
 
 // ---------- sample shown at load

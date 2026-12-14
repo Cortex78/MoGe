@@ -2,10 +2,13 @@
 // Weights come from the hosted 8-bit ViT-L packing, or from a model.pt the user picked (the official
 // microsoft/moge-3-vitl or moge-3-vitg checkpoint), read in place and never sent anywhere.
 // Messages in:  {type:'load', ep, file?}  {type:'run', rgba, width, height, tokens, steps, fovX, full}
-// Messages out: {type:'progress', ...}  {type:'ready', ...}  {type:'stage', ...}  {type:'result', ...}  {type:'error', message}
+//                {type:'analyze', ...run fields, gt?, grid, warm?}  (the analysis window: metrics and a sample grid, not the maps)
+// Messages out: {type:'progress', ...}  {type:'ready', ...}  {type:'stage', ...}  {type:'result', ...}  {type:'analysis', ...}
+//                {type:'error', message}
 import * as ort from './ort/ort.webgpu.bundle.min.js';
 import * as M from './moge3.js';
 import { openCheckpoint, fileSource } from './ckpt.js';
+import { analyzeRun } from './metrics.js';
 
 const ARCH = { dinov2_vitl14: 'vitl', dinov2_vitg14: 'vitg' };
 const NAMES = { vitl: 'ViT-Large', vitg: 'ViT-Giant' };
@@ -199,7 +202,7 @@ async function load({ ep: want, file }) {
   post({ type: 'ready', ep, gpu, arch, name: NAMES[arch], precision, limits: man.limits, threads: ort.env.wasm.numThreads, seconds: (performance.now() - t0) / 1000, downloadSeconds: tDownload / 1000, cachedBytes: fromCache });
 }
 
-async function run({ rgba, width, height, tokens, steps, fovX, full }) {
+async function infer({ rgba, width, height, tokens, steps, fovX, full }) {
   const raw = await model.infer(new Uint8Array(rgba), width, height, {
     numTokens: tokens,
     steps,
@@ -216,11 +219,33 @@ async function run({ rgba, width, height, tokens, steps, fovX, full }) {
   const maskBin = new Uint8Array(geo.W * geo.H);
   for (let i = 0; i < maskBin.length; i++) maskBin[i] = geo.maskProb[i] > 0.5 ? 1 : 0;
   raw.time.post = performance.now() - t;
-  const res = {
+  return {
     type: 'result', W: geo.W, H: geo.H, nativeW: raw.W, nativeH: raw.H, bh: raw.bh, bw: raw.bw, tokens, steps, ep,
     depth, maskBin, normal: geo.normal, intrinsics, fov, shift, metricScale: raw.metricScale, time: raw.time,
   };
-  post(res, [...depth.map((d) => d.buffer), maskBin.buffer, geo.normal.buffer]);
+}
+
+async function run(msg) {
+  const res = await infer(msg);
+  post(res, [...res.depth.map((d) => d.buffer), res.maskBin.buffer, res.normal.buffer]);
+}
+
+/** One run of the analysis: optionally a short warm-up at the same size (GPU programs get built), then the timed run. */
+async function analyze(msg) {
+  if (msg.warm) {
+    post({ type: 'stage', text: 'Warm-up run', i: -1 });
+    await model.infer(new Uint8Array(msg.rgba), msg.width, msg.height, { numTokens: msg.tokens, steps: 1 });
+  }
+  const res = await infer(msg);
+  post({ type: 'stage', text: 'Measuring', i: 3 + msg.steps });
+  const t = performance.now();
+  const a = analyzeRun({ ...res, steps: msg.steps, gt: msg.gt || null, grid: msg.grid });
+  const g = a.grid;
+  post({
+    type: 'analysis', W: res.W, H: res.H, nativeW: res.nativeW, nativeH: res.nativeH, bh: res.bh, bw: res.bw, tokens: msg.tokens,
+    steps: msg.steps, ep, time: res.time, metricScale: res.metricScale, mask: a.mask, passes: a.passes, grid: g,
+    measureMs: performance.now() - t,
+  }, [g.depth.buffer, g.normal.buffer, g.mask.buffer]);
 }
 
 onmessage = async (e) => {
@@ -230,6 +255,7 @@ onmessage = async (e) => {
   try {
     if (msg.type === 'load') await load(msg);
     else if (msg.type === 'run') await run(msg);
+    else if (msg.type === 'analyze') await analyze(msg);
   } catch (err) {
     post({ type: 'error', message: String((err && err.message) || err), during: msg.type });
   } finally {

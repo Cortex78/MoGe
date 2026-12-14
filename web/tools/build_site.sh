@@ -11,7 +11,8 @@ shift 3 || true
 ARCHS=("${@:-/home/user/build/arch/vitl /home/user/build/arch/vitg}")
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 mkdir -p "$OUT/ort" "$OUT/sample"
-cp "$HERE/app/index.html" "$HERE/app/worker.js" "$HERE/app/moge3.js" "$HERE/app/ckpt.js" "$HERE/app/export.js" "$OUT/"
+cp "$HERE/app/index.html" "$HERE/app/worker.js" "$HERE/app/moge3.js" "$HERE/app/ckpt.js" "$HERE/app/export.js" \
+   "$HERE/app/metrics.js" "$HERE/app/depthio.js" "$HERE/app/analysis.js" "$OUT/"
 # .js rather than .mjs so any static host serves it with a JavaScript MIME type
 cp "$ORT/ort.webgpu.bundle.min.mjs" "$OUT/ort/ort.webgpu.bundle.min.js"
 cp "$ORT/ort-wasm-simd-threaded.asyncify.wasm" "$OUT/ort/"
