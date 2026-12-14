@@ -1,0 +1,604 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MoGe-3 in the browser</title>
+<meta name="claude:search" content="A browser demo of the MoGe-3 monocular geometry model: drop in a photo and get its metric depth map, 3D point cloud mesh, surface normals and camera field of view, computed locally with WebGPU or WebAssembly. Tabs switch between an orbitable 3D view, depth, normals, mask and a map of what the sparse refiner changed, with a depth scale and a two-click distance measure. Also known as image-to-3D, depth estimation or point map prediction.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#e9eaec,#141517);--ink:light-dark(#0c0d0f,#ececee);--mute:light-dark(#555962,#9c9fa8);--line:light-dark(#c6c9ce,#2d2f34);--panel:light-dark(#f5f6f7,#1c1d21);--view:light-dark(#d8dade,#0b0c0d);--acc:#ff4f00;--acc-ink:light-dark(#c23a00,#ff7a3d)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Geist,system-ui,-apple-system,"Segoe UI",sans-serif;overflow-x:clip}
+pre,.scroll{overflow-x:auto}code{overflow-wrap:anywhere}
+a{color:var(--acc-ink)}
+.wrap{max-width:1240px;margin:0 auto;padding:0 20px}
+header{padding:28px 0 6px}
+h1{font-size:clamp(32px,5vw,50px);line-height:1.05;font-weight:500;margin:0 0 10px;letter-spacing:-.02em}
+.lede{max-width:68ch;margin:0;color:var(--mute);font-size:17px}
+h2{font-size:20px;font-weight:600;margin:0 0 10px;line-height:1.2}
+h3{font-size:17px;font-weight:600;margin:0 0 6px}
+.readout{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:2px 24px;padding:18px 0 14px}
+.readout div{border-top:2px solid var(--ink);padding-top:6px}
+.readout b{display:block;font-size:clamp(24px,3vw,32px);font-weight:500;line-height:1.15;font-variant-numeric:tabular-nums}
+.readout span{font-size:13px;color:var(--mute)}
+.readout .acc{border-top-color:var(--acc)}
+.tabs{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:8px}
+button,.btn{font:inherit;font-size:15px;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:6px;min-height:44px;padding:0 14px;cursor:pointer}
+button:hover:not(:disabled),.btn:hover{border-color:var(--ink)}
+button:disabled{opacity:.45;cursor:not-allowed}
+button:focus-visible,.btn:focus-within,select:focus-visible,input:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.tabs button[aria-selected=true],.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.primary{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:600}
+.primary:hover:not(:disabled){border-color:var(--ink)}
+.stage{position:relative;height:min(62vh,640px);min-height:320px;background:var(--view);border-radius:8px;overflow:hidden;touch-action:none}
+.stage canvas,.stage svg{position:absolute;inset:0;width:100%;height:100%}
+#flat{object-fit:contain;image-rendering:auto}
+#ov{pointer-events:none}
+.hint{position:absolute;left:12px;bottom:10px;font-size:13px;color:var(--mute);background:color-mix(in srgb,var(--view) 80%,transparent);padding:2px 8px;border-radius:4px;pointer-events:none}
+.badge{position:absolute;right:12px;top:10px;font-size:13px;background:var(--panel);border:1px solid var(--line);padding:3px 10px;border-radius:99px}
+.drop{position:absolute;inset:0;display:none;place-items:center;font-size:22px;background:color-mix(in srgb,var(--acc) 22%,transparent);border:3px dashed var(--acc);border-radius:8px}
+.stage.over .drop{display:grid}
+.row{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;margin:10px 0}
+.row .lab{font-size:14px;color:var(--mute)}
+.seg{display:inline-flex;flex-wrap:wrap;gap:4px}
+.seg button{min-width:52px}
+label.chk{display:inline-flex;align-items:center;gap:8px;min-height:44px;cursor:pointer}
+label.chk input{width:20px;height:20px;accent-color:var(--acc)}
+.scale{position:relative;margin:6px 0 4px;padding-top:16px}
+#bar{display:block;width:100%;height:20px;border-radius:3px}
+.ticks{position:relative;height:22px;font-size:13px;color:var(--mute);font-variant-numeric:tabular-nums}
+.ticks span{position:absolute;top:2px;transform:translateX(-50%);white-space:nowrap}
+
+#ptr{position:absolute;top:0;width:0;height:40px;border-left:2px solid var(--acc);display:none}
+#ptr::before{content:"";position:absolute;left:-7px;top:0;border:6px solid transparent;border-top:9px solid var(--acc)}
+.scale-cap{display:flex;justify-content:space-between;gap:12px;font-size:13px;color:var(--mute)}
+.controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:16px;margin:26px auto 8px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:18px}
+.card p{margin:4px 0 10px;font-size:15px;color:var(--mute)}
+select,input[type=number]{font:inherit;font-size:16px;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:6px;min-height:44px;padding:0 10px}
+input[type=number]{width:110px}
+.prog{height:8px;background:var(--line);border-radius:4px;overflow:hidden;margin:10px 0 6px}
+.prog i{display:block;height:100%;width:0;background:var(--acc);transition:width .2s}
+.status{font-size:14px;color:var(--mute);min-height:1.5em;font-variant-numeric:tabular-nums}
+.status.err{color:var(--acc-ink)}
+.thumb{display:flex;gap:12px;align-items:center;margin-top:12px;font-size:14px;color:var(--mute)}
+.thumb img{width:72px;height:54px;object-fit:cover;border-radius:4px;background:var(--view)}
+.btn input{position:absolute;opacity:0;width:1px;height:1px}
+.btn{display:inline-flex;align-items:center;position:relative}
+ol.stages{list-style:none;margin:10px 0 0;padding:0;font-size:14px}
+ol.stages li{display:flex;justify-content:space-between;gap:10px;padding:3px 0;border-bottom:1px solid var(--line);color:var(--mute)}
+ol.stages li.on{color:var(--ink)}
+ol.stages li.on::after{content:"";width:8px;height:8px;margin:auto 0;border-radius:50%;background:var(--acc);animation:p 1s infinite alternate}
+@keyframes p{to{opacity:.2}}
+section.more{margin:34px auto 0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,460px),1fr));gap:30px}
+.more p,.more li{font-size:16px;max-width:68ch}
+.bars{margin:10px 0}
+.bars div{display:grid;grid-template-columns:minmax(0,13em) minmax(0,1fr) 4.5em;gap:10px;align-items:center;font-size:14px;padding:3px 0}
+.bars i{display:block;height:14px;background:var(--ink);border-radius:2px}
+.bars i.a{background:var(--acc)}
+.bars em{font-style:normal;text-align:right;font-variant-numeric:tabular-nums}
+table{border-collapse:collapse;font-size:14px;width:100%;font-variant-numeric:tabular-nums}
+th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-weight:600}
+td.n,th.n{text-align:right}
+footer{margin:36px auto 0;padding:18px 20px 40px;border-top:1px solid var(--line);font-size:14px;color:var(--mute)}
+@media(max-width:600px){.bars div{grid-template-columns:minmax(0,9em) minmax(0,1fr) 4em}.stage{height:56vh}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
+</head>
+<body>
+<header class="wrap">
+  <h1>MoGe-3, running in your browser</h1>
+  <p class="lede">One photo in, metric 3D out: a point map, depth in metres, surface normals and the camera's field of view. The 370-million-parameter model runs on your own GPU through WebGPU (or the CPU as a fallback). Your photo never leaves this page.</p>
+</header>
+
+<section class="wrap readout" aria-live="polite">
+  <div class="acc"><b id="r-fov">–</b><span>Horizontal × vertical field of view</span></div>
+  <div><b id="r-depth">–</b><span>Median depth of the scene</span></div>
+  <div><b id="r-pts">–</b><span id="r-pts-l">Valid 3D points</span></div>
+  <div><b id="r-time">–</b><span id="r-time-l">Inference time</span></div>
+</section>
+
+<main class="wrap">
+  <div class="row" style="margin-top:0">
+    <nav class="tabs" role="tablist" aria-label="View" id="tabs"></nav>
+  </div>
+  <div class="stage" id="stage">
+    <canvas id="gl"></canvas>
+    <canvas id="flat" hidden></canvas>
+    <svg id="ov" hidden></svg>
+    <span class="badge" id="badge">Sample result</span>
+    <span class="hint" id="hint"></span>
+    <div class="drop">Drop the photo to load it</div>
+  </div>
+  <div class="row">
+    <span class="lab" id="steps-l">Refinement passes shown</span>
+    <span class="seg" id="steps"></span>
+    <label class="chk" id="edges-l"><input type="checkbox" id="edges" checked> Cut mesh at depth edges</label>
+    <button id="reset">Orbit view</button>
+    <button id="camview">Camera viewpoint</button>
+    <button id="clear-m" hidden>Clear measurement</button>
+  </div>
+  <div class="scale" id="scale">
+    <div id="ptr"></div>
+    <canvas id="bar" height="20"></canvas>
+    <div class="ticks" id="ticks"></div>
+    <div class="scale-cap"><span id="scale-l">Depth in metres, near to far (spaced by inverse depth)</span><span id="scale-v"></span></div>
+  </div>
+</main>
+
+<section class="wrap controls">
+  <div class="card">
+    <h2>Model</h2>
+    <p id="m-info">Not loaded yet: a one-time download of 397 MB (8-bit weights plus the onnxruntime WebAssembly engine), which your browser keeps afterwards when it can.</p>
+    <div class="row">
+      <select id="ep" aria-label="Backend">
+        <option value="auto">Auto: WebGPU if available</option>
+        <option value="webgpu">WebGPU (GPU)</option>
+        <option value="wasm">WebAssembly (CPU, slow)</option>
+      </select>
+      <button class="primary" id="load">Load model</button>
+    </div>
+    <div class="prog" id="m-prog" hidden><i></i></div>
+    <div class="status" id="m-status"></div>
+  </div>
+  <div class="card">
+    <h2>Photo</h2>
+    <p>Any JPEG, PNG or WebP. It is scaled to 1024 px on its long side. You can also drop or paste an image anywhere on the page.</p>
+    <label class="btn" id="pick">Choose a photo<input type="file" id="file" accept="image/*"></label>
+    <div class="thumb"><img id="thumb" alt=""><span id="thumb-l">Office scene, an example image from the MoGe repository</span></div>
+  </div>
+  <div class="card">
+    <h2>Run</h2>
+    <div class="row" style="margin-top:0"><span class="lab">Resolution</span><span class="seg" id="res"></span></div>
+    <div class="row"><span class="lab">Refinement passes</span><span class="seg" id="passes"></span></div>
+    <div class="row"><label class="lab" for="fov">Known horizontal FOV, degrees</label><input type="number" id="fov" min="5" max="170" step="0.1" placeholder="estimate"></div>
+    <button class="primary" id="run" disabled>Run MoGe-3</button>
+    <ol class="stages" id="stages"></ol>
+    <div class="status" id="r-status"></div>
+  </div>
+</section>
+
+<section class="wrap more">
+  <div>
+    <h2>Where the time goes</h2>
+    <p id="bars-l">Precomputed sample, run by this same JavaScript pipeline on a 4-core CPU.</p>
+    <div class="bars" id="bars"></div>
+    <h2 style="margin-top:26px">How it runs here</h2>
+    <p>MoGe-3 keeps MoGe-2's DINOv2 ViT-L encoder and convolutional heads, which predict (u, v, log z), a normal, a validity mask and a metric scale per pixel. It then adds a sparse 3D U-Net that voxelizes the log-depth map (256 bins per log unit) and corrects it three times.</p>
+    <p>The official refiner needs CUDA sparse-convolution kernels. In this page every 3×3×3 submanifold convolution is rewritten as neighbour-table gathers plus matrix multiplies, so both networks are plain ONNX graphs run by onnxruntime-web. The voxel hashing, pooling and neighbour tables are rebuilt in JavaScript before each pass, and the focal length and depth shift come from a port of the same Levenberg–Marquardt solve the reference uses.</p>
+    <p>Weights ship as 8-bit integers with one half-precision scale per 64 values: 370 MB instead of 1.48 GB, expanded to 32-bit floats on your device. Expect about 3 GB of memory while the model loads.</p>
+  </div>
+  <div>
+    <h2>Agreement with the reference</h2>
+    <p>Measured on the office example at 1,200 tokens (672 × 448 output).</p>
+    <div class="scroll">
+      <table>
+        <thead><tr><th>Compared</th><th class="n">Depth, mean rel. diff.</th><th class="n">Normals, mean</th><th class="n">FOV</th></tr></thead>
+        <tbody>
+          <tr><td>ONNX graphs + gather refiner (fp32) vs official PyTorch model</td><td class="n">0.023%</td><td class="n">–</td><td class="n">66.774° vs 66.764°</td></tr>
+          <tr><td>8-bit weights of this page vs fp32 weights</td><td class="n">0.088%</td><td class="n">0.19°</td><td class="n">66.751° vs 66.774°</td></tr>
+          <tr><td>This JavaScript pipeline vs its Python mirror, same weights</td><td class="n">0.0004%</td><td class="n">0.00004°</td><td class="n">identical</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p style="margin-top:12px">Mask agreement was 100% in every comparison. The largest per-pixel differences sit on depth discontinuities, where a voxel can land in the neighbouring bin.</p>
+    <h2 style="margin-top:26px">Limits</h2>
+    <ul>
+      <li>Ultra (3,600 tokens) needs a GPU that allows storage buffers near 1 GB; options your adapter cannot hold are switched off once the model is loaded.</li>
+      <li>The CPU fallback runs single-threaded here and takes minutes per photo.</li>
+      <li>Nothing can be downloaded from this page; the result lives in the viewer.</li>
+    </ul>
+  </div>
+</section>
+
+<footer class="wrap">
+  Unofficial browser port of <a href="https://github.com/microsoft/MoGe">MoGe</a> (Wang et al., Microsoft Research), using the <a href="https://huggingface.co/microsoft/moge-3-vitl">moge-3-vitl</a> checkpoint. MoGe code is MIT-licensed; the model weights are CC BY-NC-SA 4.0, non-commercial use only, and this page redistributes them re-quantized to 8 bits under the same license. Inference by <a href="https://onnxruntime.ai">onnxruntime-web</a> (MIT), 3D view by <a href="https://threejs.org">three.js</a> (MIT).
+</footer>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { tokenGrid, depthEdges } from './moge3.js';
+{
+const $ = (id) => document.getElementById(id);
+const nf = new Intl.NumberFormat();
+const TABS = [['3d', '3D'], ['depth', 'Depth'], ['normal', 'Normals'], ['mask', 'Mask'], ['refine', 'Refinement'], ['photo', 'Photo']];
+const RES = [['Low', 1200], ['Medium', 1800], ['High', 2400], ['Ultra', 3600]];
+const HINTS = {
+  '3d': 'Drag to orbit, scroll or pinch to zoom, right-drag to pan',
+  depth: 'Click two points to measure the distance between them',
+  normal: 'Surface orientation: red faces right, green up, blue toward the camera',
+  mask: 'Shaded pixels are where the model predicts no finite geometry (sky, far background)',
+  refine: 'Relative depth change made by the sparse 3D refiner, versus the dense prediction',
+  photo: 'Click two points to measure the distance between them',
+};
+const S = { R: null, step: 0, tab: '3d', photo: null, rgba: null, pw: 0, ph: 0, worker: null, ready: false, busy: false, tokens: 1200, passes: 3, measure: [], gpu: null, ep: null };
+
+// ---------- small helpers
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const mb = (b) => (b / 1048576).toFixed(0);
+const secs = (ms) => (ms >= 10000 ? (ms / 1000).toFixed(0) : (ms / 1000).toFixed(1)) + ' s';
+const HALF = new Float32Array(65536);
+for (let h = 0; h < 65536; h++) { const s = h & 0x8000 ? -1 : 1, e = (h >> 10) & 31, m = h & 1023; HALF[h] = e === 0 ? s * m * 2 ** -24 : e === 31 ? (m ? NaN : s * Infinity) : s * (1 + m / 1024) * 2 ** (e - 15); }
+const RAMP = [[13, 8, 135], [84, 2, 163], [139, 10, 165], [185, 50, 137], [219, 92, 104], [244, 136, 73], [254, 188, 43], [240, 249, 33]];
+const ramp = (t, out, o) => { t = Math.min(Math.max(t, 0), 1) * (RAMP.length - 1); const i = Math.min(Math.floor(t), RAMP.length - 2), f = t - i, a = RAMP[i], b = RAMP[i + 1]; out[o] = a[0] + (b[0] - a[0]) * f; out[o + 1] = a[1] + (b[1] - a[1]) * f; out[o + 2] = a[2] + (b[2] - a[2]) * f; };
+const HEAT = (t, out, o) => { t = Math.min(Math.max(t, 0), 1); if (t < 0.6) { const f = t / 0.6; out[o] = 20 + 235 * f; out[o + 1] = 20 + 59 * f; out[o + 2] = 24 - 24 * f; } else { const f = (t - 0.6) / 0.4; out[o] = 255; out[o + 1] = 79 + 176 * f; out[o + 2] = 255 * f; } };
+function quantile(arr, qs) { const a = Float32Array.from(arr).sort(); return qs.map((q) => a[Math.min(a.length - 1, Math.floor(q * (a.length - 1)))]); }
+
+// ---------- UI scaffolding
+$('tabs').innerHTML = TABS.map(([k, l]) => `<button role="tab" id="tab-${k}" data-k="${k}" aria-selected="${k === S.tab}">${l}</button>`).join('');
+$('res').innerHTML = RES.map(([l, t]) => `<button data-t="${t}" aria-pressed="${t === S.tokens}" title="${nf.format(t)} tokens">${l}</button>`).join('');
+$('passes').innerHTML = [0, 1, 2, 3].map((p) => `<button data-p="${p}" aria-pressed="${p === S.passes}">${p}</button>`).join('');
+$('tabs').onclick = (e) => { const b = e.target.closest('button'); if (b) setTab(b.dataset.k); };
+$('res').onclick = (e) => { const b = e.target.closest('button'); if (!b || b.disabled) return; S.tokens = +b.dataset.t; for (const x of $('res').children) x.setAttribute('aria-pressed', x === b); };
+$('passes').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; S.passes = +b.dataset.p; for (const x of $('passes').children) x.setAttribute('aria-pressed', x === b); };
+$('steps').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; S.step = +b.dataset.s; renderSteps(); show(); };
+$('edges').onchange = () => show();
+$('reset').onclick = () => { resetCam(); draw3d(); };
+$('camview').onclick = () => { resetCam(true); draw3d(); };
+$('clear-m').onclick = () => { S.measure = []; drawOverlay(); };
+
+function setTab(k) {
+  S.tab = k;
+  for (const b of $('tabs').children) b.setAttribute('aria-selected', b.dataset.k === k);
+  show();
+}
+function renderSteps() {
+  const R = S.R; if (!R) return;
+  $('steps').innerHTML = Array.from({ length: R.steps + 1 }, (_, s) => `<button data-s="${s}" aria-pressed="${s === S.step}">${s === 0 ? 'None' : s}</button>`).join('');
+}
+
+// ---------- result handling
+function photoColors(img, W, H) {
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const x = c.getContext('2d', { willReadFrequently: true }); x.imageSmoothingQuality = 'high'; x.drawImage(img, 0, 0, W, H);
+  return x.getImageData(0, 0, W, H).data;
+}
+function setResult(R) {
+  R.n = R.W * R.H;
+  R.colors = photoColors(S.photo, R.W, R.H);
+  R.edgesCache = [];
+  R.valid = [];
+  const last = R.depth[R.steps], vals = [];
+  for (let i = 0; i < R.n; i += 3) if (R.maskBin[i] && last[i] > 0) vals.push(last[i]);
+  [R.lo, R.med, R.hi] = vals.length ? quantile(vals, [0.005, 0.5, 0.995]) : [1, 2, 3];
+  S.R = R; S.step = R.steps; S.measure = [];
+  renderSteps(); readout(); bars(); resetCam(); show();
+}
+function validOf(s, edges = $('edges').checked) {
+  const R = S.R, useEdges = edges, key = s + (useEdges ? 'e' : '');
+  if (R.valid[key]) return R.valid[key];
+  const d = R.depth[s], v = new Uint8Array(R.n);
+  let e = null;
+  if (useEdges) e = R.edgesCache[s] || (R.edgesCache[s] = depthEdges(d, R.maskBin, R.H, R.W, 0.01));
+  for (let i = 0; i < R.n; i++) v[i] = R.maskBin[i] && d[i] > 0 && !(e && e[i]) ? 1 : 0;
+  return (R.valid[key] = v);
+}
+function point(s, p) {
+  const R = S.R, K = R.intrinsics[s], d = R.depth[s][p], i = Math.floor(p / R.W), j = p % R.W;
+  return [((j + 0.5) / R.W - 0.5) / K[0] * d, ((i + 0.5) / R.H - 0.5) / K[4] * d, d];
+}
+function readout() {
+  const R = S.R, f = R.fov[S.step], v = validOf(S.step);
+  let cnt = 0; for (let i = 0; i < R.n; i++) cnt += v[i];
+  $('r-fov').textContent = `${f.x.toFixed(1)}° × ${f.y.toFixed(1)}°`;
+  $('r-depth').textContent = `${R.med.toFixed(2)} m`;
+  $('r-pts').textContent = nf.format(cnt);
+  $('r-pts-l').textContent = `Valid 3D points of ${R.W} × ${R.H} (${nf.format(R.tokens)} tokens)`;
+  $('r-time').textContent = secs(R.time.total + (R.time.post || 0));
+  $('r-time-l').textContent = R.sample ? 'Sample, computed offline on a CPU' : `Inference on ${R.ep === 'webgpu' ? 'WebGPU' : 'WebAssembly'}`;
+  $('badge').textContent = R.sample ? 'Precomputed sample' : `Your photo · ${R.ep === 'webgpu' ? 'WebGPU' : 'CPU'}`;
+}
+function bars() {
+  const t = S.R.time, sum = (re) => Object.entries(t).filter(([k]) => re.test(k)).reduce((a, [, v]) => a + v, 0);
+  const rows = [
+    ['Image resize, position embedding', t.prepare || 0, ''],
+    ['DINOv2 ViT-L encoder + heads', t.dense || 0, 'a'],
+    ['Voxel tables in JavaScript', sum(/^index/), ''],
+    ['Sparse 3D U-Net refiner', sum(/^refine/), 'a'],
+    ['Focal & shift solve, projection', t.post || 0, ''],
+  ];
+  const max = Math.max(...rows.map((r) => r[1]), 1);
+  $('bars').innerHTML = rows.map(([l, v, c]) => `<div><span>${l}</span><i class="${c}" style="width:${(100 * v / max).toFixed(1)}%"></i><em>${secs(v)}</em></div>`).join('');
+  $('bars-l').textContent = S.R.sample ? 'Precomputed sample, run by this same JavaScript pipeline on a 4-core CPU.' : `Your last run on ${S.R.ep === 'webgpu' ? 'WebGPU' + (S.gpu ? ' (' + S.gpu.name + ')' : '') : 'the CPU'}, ${nf.format(S.R.tokens)} tokens, ${S.R.steps} refinement passes.`;
+}
+
+// ---------- 2D views
+const flat = $('flat'), ov = $('ov');
+function draw2d() {
+  const R = S.R, s = S.step, { W, H, n } = R;
+  flat.width = W; flat.height = H;
+  const ctx = flat.getContext('2d'), img = ctx.createImageData(W, H), o = img.data, c = R.colors, v = validOf(s, false), d = R.depth[s];
+  if (S.tab === 'photo') o.set(c);
+  else if (S.tab === 'depth') {
+    const a = 1 / R.hi, b = 1 / R.lo - 1 / R.hi;
+    for (let i = 0; i < n; i++) if (v[i]) { ramp((1 / d[i] - a) / b, o, 4 * i); o[4 * i + 3] = 255; }
+  } else if (S.tab === 'normal') {
+    const nm = R.normal;
+    for (let i = 0; i < n; i++) if (R.maskBin[i]) { o[4 * i] = (nm[3 * i] * 0.5 + 0.5) * 255; o[4 * i + 1] = (-nm[3 * i + 1] * 0.5 + 0.5) * 255; o[4 * i + 2] = (-nm[3 * i + 2] * 0.5 + 0.5) * 255; o[4 * i + 3] = 255; }
+  } else if (S.tab === 'mask') {
+    for (let i = 0; i < n; i++) {
+      const k = 4 * i;
+      if (R.maskBin[i]) { o[k] = c[k]; o[k + 1] = c[k + 1]; o[k + 2] = c[k + 2]; }
+      else { const g = (c[k] + c[k + 1] + c[k + 2]) / 3; o[k] = 0.45 * g + 140; o[k + 1] = 0.45 * g + 43; o[k + 2] = 0.45 * g; }
+      o[k + 3] = 255;
+    }
+  } else if (S.tab === 'refine') {
+    const d0 = R.depth[0], rel = new Float32Array(n), vals = [];
+    for (let i = 0; i < n; i++) if (v[i] && d0[i] > 0) { rel[i] = Math.abs(d[i] / d0[i] - 1); if (i % 3 === 0) vals.push(rel[i]); }
+    R.refMax = Math.max(vals.length ? quantile(vals, [0.99])[0] : 0, 1e-4);
+    for (let i = 0; i < n; i++) if (v[i]) { HEAT(rel[i] / R.refMax, o, 4 * i); o[4 * i + 3] = 255; }
+  }
+  ctx.putImageData(img, 0, 0);
+  ov.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  drawOverlay();
+}
+function toPixel(ev) {
+  const R = S.R, r = flat.getBoundingClientRect(), k = Math.min(r.width / R.W, r.height / R.H);
+  const x = (ev.clientX - r.left - (r.width - R.W * k) / 2) / k, y = (ev.clientY - r.top - (r.height - R.H * k) / 2) / k;
+  if (x < 0 || y < 0 || x >= R.W || y >= R.H) return -1;
+  return Math.floor(y) * R.W + Math.floor(x);
+}
+function drawOverlay() {
+  const R = S.R, m = S.measure;
+  $('clear-m').hidden = !m.length;
+  if (!R || !m.length || S.tab === 'refine') { ov.innerHTML = ''; return; }
+  const sw = Math.max(R.W, R.H) / 300, xy = (p) => [(p % R.W) + 0.5, Math.floor(p / R.W) + 0.5];
+  let html = m.map((p) => { const [x, y] = xy(p); return `<circle cx="${x}" cy="${y}" r="${sw * 3}" fill="#ff4f00" stroke="#fff" stroke-width="${sw}"/>`; }).join('');
+  if (m.length === 2) {
+    const [x0, y0] = xy(m[0]), [x1, y1] = xy(m[1]), a = point(S.step, m[0]), b = point(S.step, m[1]);
+    const dist = Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]), fs = sw * 13;
+    const label = dist < 1 ? (dist * 100).toFixed(1) + ' cm' : dist.toFixed(2) + ' m';
+    html = `<line x1="${x0}" y1="${y0}" x2="${x1}" y2="${y1}" stroke="#ff4f00" stroke-width="${sw * 1.5}"/>` + html +
+      `<text x="${(x0 + x1) / 2}" y="${(y0 + y1) / 2 - fs * 0.6}" font-size="${fs}" text-anchor="middle" fill="#fff" stroke="#000" stroke-width="${sw * 1.2}" paint-order="stroke" font-family="Geist,sans-serif" font-weight="600">${label}</text>`;
+  }
+  ov.innerHTML = html;
+}
+flat.addEventListener('click', (ev) => {
+  if (!S.R || S.tab === 'refine') return;
+  const p = toPixel(ev);
+  if (p < 0) return;
+  if (!(S.R.maskBin[p] && S.R.depth[S.step][p] > 0)) { $('hint').textContent = 'That pixel has no valid depth; pick a point on the scene'; return; }
+  S.measure = S.measure.length === 2 ? [p] : [...S.measure, p];
+  drawOverlay();
+});
+flat.addEventListener('pointermove', (ev) => {
+  if (!S.R) return;
+  const p = toPixel(ev), R = S.R;
+  if (p < 0 || !(R.maskBin[p] && R.depth[S.step][p] > 0)) { pointer(null); return; }
+  const d = R.depth[S.step][p];
+  if (S.tab === 'refine') { const r = Math.abs(d / R.depth[0][p] - 1); pointer(r / R.refMax, `${(r * 100).toFixed(2)}% change here`); }
+  else pointer((1 / d - 1 / R.hi) / (1 / R.lo - 1 / R.hi), `${d.toFixed(2)} m here`);
+});
+flat.addEventListener('pointerleave', () => pointer(null));
+
+// ---------- scale bar
+function drawScale() {
+  const bar = $('bar'), w = bar.clientWidth, R = S.R;
+  if (!w || !R) return;
+  bar.width = w;
+  const ctx = bar.getContext('2d'), img = ctx.createImageData(w, 1), refine = S.tab === 'refine';
+  for (let x = 0; x < w; x++) { (refine ? HEAT : ramp)(refine ? x / (w - 1) : 1 - x / (w - 1), img.data, 4 * x); img.data[4 * x + 3] = 255; }
+  ctx.putImageData(img, 0, 0); ctx.drawImage(bar, 0, 0, w, 1, 0, 0, w, bar.height);
+  let ticks = [];
+  if (refine) {
+    const m = R.refMax * 100;
+    ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => [f, (m * f).toFixed(m < 1 ? 2 : 1) + '%']);
+    $('scale-l').textContent = `Depth change from the refiner at pass ${S.step}, 0 to the 99th percentile`;
+  } else {
+    // near on the left: position = 1 - (1/d - 1/hi) / (1/lo - 1/hi)
+    const pos = (d) => 1 - (1 / d - 1 / R.hi) / (1 / R.lo - 1 / R.hi);
+    const cands = [0.1, 0.2, 0.25, 0.5, 0.75, 1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10, 12, 15, 20, 25, 30, 40, 50, 75, 100, 150, 200, 300, 500, 1000];
+    let last = -1;
+    for (const d of [R.lo, ...cands.filter((c) => c > R.lo * 1.08 && c < R.hi / 1.08), R.hi]) {
+      const p = pos(d);
+      if (p - last < 70 / w) continue;
+      const end = d === R.lo || d === R.hi;
+      ticks.push([p, (d >= 10 ? d.toFixed(0) : end || d < 1 ? d.toFixed(2) : String(d)) + ' m']);
+      last = p;
+    }
+    $('scale-l').textContent = 'Depth in metres, near to far (spaced by inverse depth)';
+  }
+  $('ticks').innerHTML = ticks.map(([p, l]) => `<span style="left:${(p * 100).toFixed(2)}%;transform:translateX(${p < 0.03 ? '0' : p > 0.97 ? '-100%' : '-50%'})">${esc(l)}</span>`).join('');
+}
+function pointer(t, text) {
+  const ptr = $('ptr');
+  if (t == null) { ptr.style.display = 'none'; $('scale-v').textContent = ''; return; }
+  const x = S.tab === 'refine' ? Math.min(Math.max(t, 0), 1) : 1 - Math.min(Math.max(t, 0), 1);
+  ptr.style.display = 'block'; ptr.style.left = `${(x * 100).toFixed(2)}%`;
+  $('scale-v').textContent = text;
+}
+new ResizeObserver(() => drawScale()).observe($('bar'));
+
+// ---------- 3D view
+let renderer = null, cam = null, controls = null, scene = null, mesh = null;
+try {
+  renderer = new THREE.WebGLRenderer({ canvas: $('gl'), antialias: true, alpha: true });
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  scene = new THREE.Scene();
+  cam = new THREE.PerspectiveCamera(50, 1, 0.01, 5000);
+  controls = new OrbitControls(cam, renderer.domElement);
+  controls.addEventListener('change', () => draw3d());
+} catch (e) { renderer = null; }
+const stageRO = new ResizeObserver(() => {
+  const st = $('stage');
+  if (renderer) { renderer.setSize(st.clientWidth, st.clientHeight, false); cam.aspect = st.clientWidth / Math.max(st.clientHeight, 1); cam.updateProjectionMatrix(); draw3d(); }
+});
+stageRO.observe($('stage'));
+function draw3d() { if (renderer && S.tab === '3d') renderer.render(scene, cam); }
+function resetCam(photo = false) {
+  if (!renderer || !S.R) return;
+  const r = S.R.med;
+  cam.fov = S.R.fov[S.step].y * 1.08; cam.near = Math.max(S.R.lo * 0.05, 0.005); cam.far = S.R.hi * 20; cam.updateProjectionMatrix();
+  // orbit view: swing 28 degrees left and 12 up around the scene centre, so depth reads at once
+  const yaw = photo ? 0 : -0.49, pitch = photo ? 0 : 0.21;
+  cam.position.set(r * Math.sin(yaw) * Math.cos(pitch), r * Math.sin(pitch), -r + r * Math.cos(yaw) * Math.cos(pitch));
+  controls.target.set(0, 0, -r); controls.update();
+}
+function build3d() {
+  if (!renderer) return;
+  const R = S.R, s = S.step, { W, H, n } = R, d = R.depth[s], K = R.intrinsics[s], v = validOf(s), c = R.colors;
+  const pos = new Float32Array(3 * n), col = new Uint8Array(3 * n), idx = new Uint32Array(6 * n);
+  for (let i = 0; i < H; i++) for (let j = 0; j < W; j++) {
+    const p = i * W + j, z = d[p];
+    pos[3 * p] = ((j + 0.5) / W - 0.5) / K[0] * z; pos[3 * p + 1] = -((i + 0.5) / H - 0.5) / K[4] * z; pos[3 * p + 2] = -z;
+    col[3 * p] = c[4 * p]; col[3 * p + 1] = c[4 * p + 1]; col[3 * p + 2] = c[4 * p + 2];
+  }
+  let m = 0;
+  for (let i = 0; i < H - 1; i++) for (let j = 0; j < W - 1; j++) {
+    const a = i * W + j, b = a + 1, e = a + W, f = e + 1;
+    if (v[a] && v[e] && v[b]) { idx[m++] = a; idx[m++] = e; idx[m++] = b; }
+    if (v[b] && v[e] && v[f]) { idx[m++] = b; idx[m++] = e; idx[m++] = f; }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3, true));
+  g.setIndex(new THREE.BufferAttribute(idx.slice(0, m), 1));
+  if (mesh) { scene.remove(mesh); mesh.geometry.dispose(); }
+  mesh = new THREE.Mesh(g, mesh ? mesh.material : new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide }));
+  scene.add(mesh);
+}
+
+function show() {
+  const three = S.tab === '3d';
+  $('gl').hidden = !three; flat.hidden = three; ov.hidden = three;
+  $('hint').textContent = three && !renderer ? 'WebGL is unavailable here, so the 3D view is off; the other tabs still work' : HINTS[S.tab];
+  if (S.tab === 'refine' && S.step === 0) $('hint').textContent = 'Pick a refinement pass above None to see what the refiner changed';
+  $('reset').hidden = $('camview').hidden = $('edges-l').hidden = !three;
+  if (!S.R) return;
+  readout();
+  if (three) { build3d(); draw3d(); } else draw2d();
+  drawScale(); pointer(null);
+}
+
+// ---------- photo input
+async function usePhoto(blob, name) {
+  let bmp;
+  try { bmp = await createImageBitmap(blob); } catch { $('r-status').textContent = 'That file could not be read as an image.'; $('r-status').className = 'status err'; return; }
+  const k = Math.min(1, 1024 / Math.max(bmp.width, bmp.height)), w = Math.round(bmp.width * k), h = Math.round(bmp.height * k);
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const x = c.getContext('2d', { willReadFrequently: true }); x.imageSmoothingQuality = 'high'; x.drawImage(bmp, 0, 0, w, h);
+  S.rgba = x.getImageData(0, 0, w, h).data; S.pw = w; S.ph = h;
+  S.photo = c; S.curPhoto = c;
+  $('thumb').src = c.toDataURL('image/jpeg', 0.7);
+  $('thumb-l').textContent = `${name} · ${w} × ${h}`;
+  syncRun();
+  if (S.ready && !S.busy) run();
+}
+$('file').onchange = () => { const f = $('file').files[0]; if (f) usePhoto(f, f.name); $('file').value = ''; };
+const stage = $('stage');
+for (const t of ['dragenter', 'dragover']) document.addEventListener(t, (e) => { if ([...e.dataTransfer.types].includes('Files')) { e.preventDefault(); stage.classList.add('over'); } });
+document.addEventListener('dragleave', (e) => { if (!e.relatedTarget) stage.classList.remove('over'); });
+document.addEventListener('drop', (e) => { e.preventDefault(); stage.classList.remove('over'); const f = [...e.dataTransfer.files].find((x) => x.type.startsWith('image/')); if (f) usePhoto(f, f.name); });
+document.addEventListener('paste', (e) => { const f = [...(e.clipboardData?.files || [])].find((x) => x.type.startsWith('image/')); if (f) usePhoto(f, 'Pasted image'); });
+
+// ---------- model worker
+function syncRun() {
+  $('run').disabled = !S.ready || S.busy || !S.rgba;
+  $('load').disabled = S.ready || S.busy;
+  $('ep').disabled = S.ready || S.busy;
+}
+function workerError(msg) {
+  const during = msg.during === 'load' ? 'Loading failed: ' : 'The run failed: ';
+  let tip = '';
+  if (/memory|alloc|OOM|device|lost|buffer|size/i.test(msg.message)) tip = ' This usually means the GPU or the tab ran out of memory: close other heavy tabs, pick a lower resolution, or try the WebAssembly backend.';
+  const el = msg.during === 'load' ? $('m-status') : $('r-status');
+  el.textContent = during + msg.message + tip; el.className = 'status err';
+  S.busy = false;
+  if (msg.during === 'load') { S.worker.terminate(); S.worker = null; $('m-prog').hidden = true; }
+  for (const li of $('stages').children) li.classList.remove('on');
+  syncRun();
+}
+$('load').onclick = () => {
+  if (S.worker) return;
+  S.busy = true; syncRun();
+  $('m-status').className = 'status'; $('m-status').textContent = 'Starting…';
+  $('m-prog').hidden = false;
+  S.worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
+  S.worker.onerror = (e) => workerError({ during: S.ready ? 'run' : 'load', message: e.message || 'the worker script could not start' });
+  S.worker.onmessage = (e) => onWorker(e.data);
+  S.worker.postMessage({ type: 'load', ep: $('ep').value });
+};
+let stageT = 0;
+function onWorker(m) {
+  if (m.type === 'progress') {
+    if (m.phase === 'download') {
+      $('m-prog').firstElementChild.style.width = `${(100 * m.loaded / m.total).toFixed(1)}%`;
+      $('m-status').textContent = `Downloading weights: ${mb(m.loaded)} of ${mb(m.total)} MB${m.cached ? ` (${mb(m.cached)} MB from this browser's cache)` : ''}`;
+    } else $('m-status').textContent = m.label + '…';
+  } else if (m.type === 'ready') {
+    S.ready = true; S.busy = false; S.gpu = m.gpu; S.ep = m.ep;
+    $('m-prog').hidden = true;
+    $('m-info').textContent = m.ep === 'webgpu' ? `Loaded on WebGPU: ${m.gpu.name}.` : `Loaded on the CPU (WebAssembly, ${m.threads} thread${m.threads > 1 ? 's' : ''}). Each photo will take several minutes.`;
+    $('m-status').textContent = `Ready in ${m.seconds.toFixed(0)} s, ${m.cachedBytes ? 'weights partly or fully from cache' : `download took ${m.downloadSeconds.toFixed(0)} s`}.`;
+    if (m.ep === 'webgpu' && m.gpu) for (const b of $('res').children) {
+      const t = +b.dataset.t, need = 16 * (t + 1) ** 2 * 4;
+      if (need > m.gpu.maxBinding) { b.disabled = true; b.title = `Needs ${mb(need)} MB storage buffers; this GPU allows ${mb(m.gpu.maxBinding)} MB`; if (S.tokens === t) { S.tokens = 1200; for (const x of $('res').children) x.setAttribute('aria-pressed', +x.dataset.t === 1200); } }
+    }
+    if (m.ep === 'wasm') { S.passes = 1; for (const x of $('passes').children) x.setAttribute('aria-pressed', +x.dataset.p === 1); }
+    syncRun();
+    if (S.rgba) run();
+  } else if (m.type === 'stage') {
+    const lis = $('stages').children, now = performance.now();
+    for (let i = 0; i < lis.length; i++) {
+      if (lis[i].classList.contains('on')) { lis[i].classList.remove('on'); lis[i].lastElementChild.textContent = secs(now - stageT); }
+    }
+    const li = lis[m.i]; if (li) { li.classList.add('on'); li.firstElementChild.textContent = m.text; }
+    stageT = now;
+  } else if (m.type === 'result') {
+    S.busy = false;
+    const lis = $('stages').children;
+    for (const li of lis) if (li.classList.contains('on')) { li.classList.remove('on'); li.lastElementChild.textContent = secs(performance.now() - stageT); }
+    $('r-status').textContent = `Done: ${m.W} × ${m.H} map from ${nf.format(m.bh * m.bw)} tokens in ${secs(m.time.total + m.time.post)}.`;
+    S.photo = S.runPhoto || S.photo;
+    setResult({ ...m, sample: false });
+    S.photo = S.curPhoto;
+    syncRun();
+  } else if (m.type === 'error') workerError(m);
+}
+function run() {
+  if (!S.ready || S.busy || !S.rgba) return;
+  S.busy = true; syncRun();
+  const fov = parseFloat($('fov').value);
+  const names = ['Preparing image', 'DINOv2 encoder + heads', ...Array.from({ length: S.passes }, (_, i) => `Sparse 3D refinement ${i + 1}/${S.passes}`), 'Focal length and depth shift'];
+  $('stages').innerHTML = names.map((l) => `<li><span>${l}</span><span></span></li>`).join('');
+  $('r-status').className = 'status';
+  const [bh, bw] = tokenGrid(S.ph, S.pw, S.tokens);
+  $('r-status').textContent = `Running at ${16 * bw} × ${16 * bh}${S.ep === 'webgpu' ? '. The first run also compiles GPU shaders, so later runs are faster.' : '.'}`;
+  S.runPhoto = S.photo;
+  const copy = new Uint8ClampedArray(S.rgba);
+  stageT = performance.now();
+  S.worker.postMessage({ type: 'run', rgba: copy.buffer, width: S.pw, height: S.ph, tokens: S.tokens, steps: S.passes, fovX: fov > 0 && fov < 180 ? fov : null }, [copy.buffer]);
+}
+$('run').onclick = run;
+if (!('gpu' in navigator)) $('ep').options[0].textContent = 'Auto: no WebGPU here, CPU';
+
+// ---------- sample shown at load
+(async () => {
+  try {
+    const [bin, jpg] = await Promise.all([fetch('sample/office.bin').then((r) => r.arrayBuffer()), fetch('sample/office.jpg').then((r) => r.blob())]);
+    const raw = await new Response(new Blob([bin]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+    const hl = new DataView(raw).getUint32(4, true), h = JSON.parse(new TextDecoder().decode(new Uint8Array(raw, 8, hl)));
+    const n = h.W * h.H; let o = 8 + hl;
+    const f16 = new Uint16Array(raw, o, n * (h.steps + 1)); o += 2 * n * (h.steps + 1);
+    const depth = Array.from({ length: h.steps + 1 }, (_, s) => { const a = new Float32Array(n), src = f16.subarray(s * n, (s + 1) * n); for (let i = 0; i < n; i++) a[i] = HALF[src[i]]; return a; });
+    const maskBin = new Uint8Array(raw, o, n).slice(); o += n;
+    const ni = new Int8Array(raw, o, 3 * n), normal = new Float32Array(3 * n);
+    for (let i = 0; i < 3 * n; i++) normal[i] = ni[i] / 127;
+    await usePhoto(jpg, 'Office scene, an example image from the MoGe repository');
+    $('thumb-l').textContent = 'Office scene, an example image from the MoGe repository';
+    setResult({ ...h, depth, maskBin, normal, sample: true });
+  } catch (e) {
+    $('hint').textContent = 'The sample result could not be loaded; load the model and choose a photo';
+  }
+})();
+}
+</script>
+</body>
+</html>
