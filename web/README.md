@@ -12,7 +12,23 @@ Two ways to get weights:
   nothing from the file) and copies each tensor straight into onnxruntime's external
   data. ViT-G is never hosted or uploaded anywhere; only its graph (3.7 MB, no weights)
   ships with the page. ViT-G needs WebGPU: about 5 GB of GPU memory, plus about 5 GB of
-  RAM while loading.
+  RAM while loading. After a successful load the page can keep a copy of the file in
+  the browser's origin private file system (on by default, "Keep a copy in this
+  browser"), so later visits load it without picking it again; the copy never leaves
+  the device and can be removed from the Model window.
+
+The page cannot fetch `model.pt` from Hugging Face itself when it runs as a claude.ai
+artifact: that host's content security policy only lets the page reach its own server.
+
+## Interface
+
+`app/index.html` is a full-screen workspace in the ENSIO OS style (Bleu ENSIO desk with
+its survey grid, square corners, 1 px rules, mono capital labels, one signal action at
+a time). The 3D view and the 2D maps fill the window; every control floats above it:
+the top bar (views, windows), the readouts, the Model, Photo and Run windows, the About
+window and the view bar with the depth scale. The 3D camera and the 2D maps are centred
+in whatever part of the workspace no panel covers. H hides every panel; on narrow
+screens the windows open one at a time as bottom sheets.
 
 ## How it is split
 

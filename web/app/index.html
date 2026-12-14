@@ -4,224 +4,346 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MoGe-3 in the browser</title>
-<meta name="claude:search" content="A browser demo of the MoGe-3 monocular geometry model (ViT-Large hosted, or ViT-Giant from Microsoft's own checkpoint file): drop in a photo and get its metric depth map, 3D point cloud mesh, surface normals and camera field of view at the photo's full resolution, computed locally with WebGPU or WebAssembly. Tabs switch between an orbitable 3D view, depth, normals, mask and a map of what the sparse refiner changed, with a depth scale and a two-click distance measure. Also known as image-to-3D, depth estimation or point map prediction.">
+<meta name="claude:search" content="A full-screen 3D workspace for the MoGe-3 monocular geometry model (ViT-Large hosted, or ViT-Giant from Microsoft's own checkpoint file): drop in a photo and get its metric depth map, 3D point cloud mesh, surface normals and camera field of view at the photo's full resolution, computed locally with WebGPU or WebAssembly. Floating windows hold the model, photo and run settings over the orbitable 3D view, with depth, normals, mask and refinement views, a depth scale and a two-click distance measure. Also known as image-to-3D, depth estimation or point map prediction.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Albert+Sans:wght@400;500;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
 <style>
-:root{color-scheme:light dark;--bg:light-dark(#e9eaec,#141517);--ink:light-dark(#0c0d0f,#ececee);--mute:light-dark(#555962,#9c9fa8);--line:light-dark(#c6c9ce,#2d2f34);--panel:light-dark(#f5f6f7,#1c1d21);--view:light-dark(#d8dade,#0b0c0d);--acc:#ff4f00;--acc-ink:light-dark(#c23a00,#ff7a3d)}
-:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
-*{box-sizing:border-box;min-width:0}
-body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Geist,system-ui,-apple-system,"Segoe UI",sans-serif;overflow-x:clip}
-pre,.scroll{overflow-x:auto}code{overflow-wrap:anywhere}
-a{color:var(--acc-ink)}
-.wrap{max-width:1240px;margin:0 auto;padding:0 20px}
-header{padding:28px 0 6px}
-h1{font-size:clamp(32px,5vw,50px);line-height:1.05;font-weight:500;margin:0 0 10px;letter-spacing:-.02em}
-.lede{max-width:68ch;margin:0;color:var(--mute);font-size:17px}
-h2{font-size:20px;font-weight:600;margin:0 0 10px;line-height:1.2}
-h3{font-size:17px;font-weight:600;margin:0 0 6px}
-.readout{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:2px 24px;padding:18px 0 14px}
-.readout div{border-top:2px solid var(--ink);padding-top:6px}
-.readout b{display:block;font-size:clamp(24px,3vw,32px);font-weight:500;line-height:1.15;font-variant-numeric:tabular-nums}
-.readout span{font-size:13px;color:var(--mute)}
-.readout .acc{border-top-color:var(--acc)}
-.tabs{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:8px}
-button,.btn{font:inherit;font-size:15px;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:6px;min-height:44px;padding:0 14px;cursor:pointer}
-button:hover:not(:disabled),.btn:hover{border-color:var(--ink)}
-button:disabled{opacity:.45;cursor:not-allowed}
-button:focus-visible,.btn:focus-within,select:focus-visible,input:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
-.tabs button[aria-selected=true],.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
-.primary{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:600}
-.primary:hover:not(:disabled){border-color:var(--ink)}
-.stage{position:relative;height:min(62vh,640px);min-height:320px;background:var(--view);border-radius:8px;overflow:hidden;touch-action:none}
-.stage canvas,.stage svg{position:absolute;inset:0;width:100%;height:100%}
-#flat{object-fit:contain;image-rendering:auto}
-#ov{pointer-events:none}
-.hint{position:absolute;left:12px;bottom:10px;font-size:13px;color:var(--mute);background:color-mix(in srgb,var(--view) 80%,transparent);padding:2px 8px;border-radius:4px;pointer-events:none}
-.badge{position:absolute;right:12px;top:10px;font-size:13px;background:var(--panel);border:1px solid var(--line);padding:3px 10px;border-radius:99px}
-.drop{position:absolute;inset:0;display:none;place-items:center;font-size:22px;background:color-mix(in srgb,var(--acc) 22%,transparent);border:3px dashed var(--acc);border-radius:8px}
-.stage.over .drop{display:grid}
-.row{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;margin:10px 0}
-.row .lab{font-size:14px;color:var(--mute)}
-.seg{display:inline-flex;flex-wrap:wrap;gap:4px}
-.seg button{min-width:52px}
-label.chk{display:inline-flex;align-items:center;gap:8px;min-height:44px;cursor:pointer}
-label.chk input{width:20px;height:20px;accent-color:var(--acc)}
-.scale{position:relative;margin:6px 0 4px;padding-top:16px}
-#bar{display:block;width:100%;height:20px;border-radius:3px}
-.ticks{position:relative;height:22px;font-size:13px;color:var(--mute);font-variant-numeric:tabular-nums}
-.ticks span{position:absolute;top:2px;transform:translateX(-50%);white-space:nowrap}
+/* ENSIO OS 0.6, grammaire « Opérations » (tokens and base from commun/ensio-os.css) */
+:root{--e-bleu:#143C6D;--e-b90:#2C507C;--e-b70:#5B7799;--e-b50:#899DB6;--e-b40:#A1B1C5;--e-b20:#D0D8E2;--e-b05:#F3F5F8;--e-b110:#0e2d50;--e-b120:#0b2745;
+  --e-rose:#E72E8A;--e-rose70:#F182B9;--e-cyan:#0BBBEF;--e-cyan70:#64D0F4;--e-vert:#7CC3A2;
+  --sans:"Albert Sans",Calibri,"Segoe UI",Arial,sans-serif;--mono:"IBM Plex Mono",ui-monospace,Menlo,Consolas,monospace;
+  --sig:var(--e-rose);--sigd:var(--e-rose70);--g:12px;--dock:344px;--tb:68px;--dl:12px;--dr:12px;--fl:12px;--ft:80px;--fr:12px;--fb:12px;
+  --top:#fff;--pane:#fff;--pane2:var(--e-b05);--ln:rgba(20,60,109,.12);--ln2:rgba(20,60,109,.22);--ln3:rgba(20,60,109,.45);
+  --ink:var(--e-bleu);--ink2:var(--e-b90);--ink3:var(--e-b70);--sig-ink:#fff;--sigt:var(--e-bleu);--errt:#b8186a;--ok:var(--e-vert);--pri:var(--e-bleu);--pri-ink:#fff;
+  --shadow:0 26px 60px -30px rgba(10,30,60,.55),0 2px 8px rgba(20,60,109,.10);color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--top:var(--e-b110);--pane:var(--e-b110);--pane2:color-mix(in srgb,var(--e-b110) 92%,#fff);--ln:rgba(255,255,255,.12);--ln2:rgba(255,255,255,.22);--ln3:rgba(255,255,255,.42);
+  --ink:#fff;--ink2:var(--e-b20);--ink3:var(--e-b40);--sigt:var(--sigd);--errt:var(--e-rose70);--pri:#fff;--pri-ink:var(--e-bleu);--shadow:0 34px 80px -28px rgba(0,6,20,.85),0 0 0 1px rgba(0,0,0,.18);color-scheme:dark}}
+:root[data-theme=dark]{--top:var(--e-b110);--pane:var(--e-b110);--pane2:color-mix(in srgb,var(--e-b110) 92%,#fff);--ln:rgba(255,255,255,.12);--ln2:rgba(255,255,255,.22);--ln3:rgba(255,255,255,.42);
+  --ink:#fff;--ink2:var(--e-b20);--ink3:var(--e-b40);--sigt:var(--sigd);--errt:var(--e-rose70);--pri:#fff;--pri-ink:var(--e-bleu);--shadow:0 34px 80px -28px rgba(0,6,20,.85),0 0 0 1px rgba(0,0,0,.18);color-scheme:dark}
+*,*::before,*::after{box-sizing:border-box;min-width:0;border-radius:0!important}
+[hidden]{display:none!important}
+html,body{height:100%;margin:0;overflow:hidden}
+body{font:14px/1.5 var(--sans);font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased;color:var(--ink);background:var(--e-bleu)}
+body::after{content:"";position:fixed;inset:0;pointer-events:none;z-index:2147483000;opacity:.05;background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>")}
+button,select,input{font:inherit;color:inherit}
+a{color:var(--sigt);text-underline-offset:2px}
+:focus-visible{outline:1px solid var(--sig);outline-offset:2px}
+::selection{background:color-mix(in srgb,var(--sig) 38%,transparent)}
+code{font-family:var(--mono);font-size:.92em}
+h2,h3{margin:0}
+p{margin:0 0 10px}
 
-#ptr{position:absolute;top:0;width:0;height:40px;border-left:2px solid var(--acc);display:none}
-#ptr::before{content:"";position:absolute;left:-7px;top:0;border:6px solid transparent;border-top:9px solid var(--acc)}
-.scale-cap{display:flex;justify-content:space-between;gap:12px;font-size:13px;color:var(--mute)}
-.controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:16px;margin:26px auto 8px}
-.card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:18px}
-.card p{margin:4px 0 10px;font-size:15px;color:var(--mute)}
-.card ol.how{margin:6px 0 10px;padding-left:20px;font-size:15px;color:var(--mute)}
-.card ol.how li{margin:3px 0}
-.note{font-size:14px;color:var(--mute);margin:2px 0 6px}
-.note b{color:var(--acc-ink);font-weight:600}
-select,input[type=number]{font:inherit;font-size:16px;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:6px;min-height:44px;padding:0 10px}
-input[type=number]{width:110px}
-.prog{height:8px;background:var(--line);border-radius:4px;overflow:hidden;margin:10px 0 6px}
-.prog i{display:block;height:100%;width:0;background:var(--acc);transition:width .2s}
-.status{font-size:14px;color:var(--mute);min-height:1.5em;font-variant-numeric:tabular-nums}
-.status.err{color:var(--acc-ink)}
-.thumb{display:flex;gap:12px;align-items:center;margin-top:12px;font-size:14px;color:var(--mute)}
-.thumb img{width:72px;height:54px;object-fit:cover;border-radius:4px;background:var(--view)}
-.btn input{position:absolute;opacity:0;width:1px;height:1px}
-.btn{display:inline-flex;align-items:center;position:relative}
-.btn.off{opacity:.45;pointer-events:none}
-ol.stages{list-style:none;margin:10px 0 0;padding:0;font-size:14px}
-ol.stages li{display:flex;justify-content:space-between;gap:10px;padding:3px 0;border-bottom:1px solid var(--line);color:var(--mute)}
+/* workspace: dark ENSIO surface with a plan grid; the 3D canvas fills it */
+/* the desk (bureau) of ENSIO OS: flat Bleu ENSIO with its survey grid, dark in both themes */
+#stage{position:fixed;inset:0;z-index:0;touch-action:none;background-color:var(--e-bleu);background-image:linear-gradient(rgba(255,255,255,.055) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.055) 1px,transparent 1px),linear-gradient(rgba(255,255,255,.025) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.025) 1px,transparent 1px);background-size:120px 120px,120px 120px,24px 24px,24px 24px;background-position:-1px -1px}
+#gl{position:absolute;inset:0;width:100%;height:100%}
+#flat,#ov{position:absolute;left:var(--fl);top:var(--ft);width:calc(100% - var(--fl) - var(--fr));height:calc(100% - var(--ft) - var(--fb))}
+#flat{object-fit:contain}
+#ov{pointer-events:none}
+.hint{position:fixed;z-index:50;left:var(--fl);bottom:var(--fb);max-width:calc(100% - var(--fl) - var(--fr));font:500 11px/1.4 var(--mono);letter-spacing:.04em;color:#fff;background:color-mix(in srgb,var(--e-b120) 78%,transparent);border:1px solid rgba(255,255,255,.16);padding:4px 9px;pointer-events:none}
+#drop{position:fixed;inset:0;z-index:900;display:none;place-items:center;font:500 13px/1.4 var(--mono);letter-spacing:.1em;text-transform:uppercase;color:#fff;background:color-mix(in srgb,var(--e-b120) 72%,transparent);outline:1px solid var(--sig);outline-offset:-14px}
+body.over #drop{display:grid}
+
+/* floating surfaces */
+/* bars sit one level above the desk, windows one more (charter: shadow for windows, a light drop for bars) */
+.fl{position:fixed;z-index:100;background:color-mix(in srgb,var(--pane) 94%,transparent);color:var(--ink);border:1px solid var(--ln3);box-shadow:0 10px 22px -18px rgba(0,6,20,.62)}
+.ticks::after{content:"";position:absolute;inset:-4px;pointer-events:none;--c:var(--ln3);background:linear-gradient(var(--c),var(--c)) 0 0/8px 1px,linear-gradient(var(--c),var(--c)) 0 0/1px 8px,linear-gradient(var(--c),var(--c)) 100% 0/8px 1px,linear-gradient(var(--c),var(--c)) 100% 0/1px 8px,linear-gradient(var(--c),var(--c)) 0 100%/8px 1px,linear-gradient(var(--c),var(--c)) 0 100%/1px 8px,linear-gradient(var(--c),var(--c)) 100% 100%/8px 1px,linear-gradient(var(--c),var(--c)) 100% 100%/1px 8px;background-repeat:no-repeat}
+
+/* top bar */
+.top{top:var(--g);left:var(--g);right:var(--g);min-height:44px;display:flex;align-items:center;gap:10px 14px;padding:5px 6px 5px 14px;z-index:300}
+.brand{display:flex;align-items:center;gap:10px;white-space:nowrap}
+.brand i{width:9px;height:9px;background:var(--sig);flex:none}
+.brand b{font:500 18px/1 var(--sans);letter-spacing:-.01em}
+.brand span{font:500 10.5px/1 var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--ink3)}
+.top .sp{flex:1}
+#badge{max-width:30ch;overflow:hidden;text-overflow:ellipsis}
+
+/* ENSIO controls */
+.btn{position:relative;display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:34px;padding:6px 13px;border:1px solid var(--ln2);background:color-mix(in srgb,var(--pane) 60%,transparent);color:var(--ink);font:500 11.5px/1.2 var(--mono);letter-spacing:.06em;text-transform:uppercase;white-space:nowrap;cursor:pointer;text-decoration:none}
+.btn::after{content:"";position:absolute;inset:-3px;pointer-events:none;--c:var(--ln3);background:linear-gradient(var(--c),var(--c)) 0 0/8px 1px,linear-gradient(var(--c),var(--c)) 0 0/1px 8px,linear-gradient(var(--c),var(--c)) 100% 0/8px 1px,linear-gradient(var(--c),var(--c)) 100% 0/1px 8px,linear-gradient(var(--c),var(--c)) 0 100%/8px 1px,linear-gradient(var(--c),var(--c)) 0 100%/1px 8px,linear-gradient(var(--c),var(--c)) 100% 100%/8px 1px,linear-gradient(var(--c),var(--c)) 100% 100%/1px 8px;background-repeat:no-repeat}
+.btn:hover::after,.btn:focus-visible::after,.btn.p::after{--c:var(--sig)}
+.btn:not(:disabled):not(.p):hover{background:var(--ln);border-color:var(--ln3)}
+.btn:active:not(:disabled){transform:translateY(1px)}
+.btn.p{background:var(--sig);border-color:var(--sig);color:var(--sig-ink);font-weight:600}
+.btn.p:not(:disabled):hover{background:color-mix(in srgb,var(--sig) 86%,#000)}
+.btn.pri{background:var(--pri);border-color:var(--pri);color:var(--pri-ink)}
+.btn.pri:not(:disabled):hover{background:color-mix(in srgb,var(--pri) 86%,var(--pri-ink))}
+.btn.ghost{background:transparent;border-color:transparent}
+.btn.ghost::after,.btn:disabled::after{opacity:0}
+.btn.ghost:hover::after{opacity:1}
+.btn:disabled,.btn.off{opacity:.45;cursor:not-allowed}
+.btn.off{pointer-events:none}
+.btn input[type=file]{position:absolute;opacity:0;width:1px;height:1px;pointer-events:none}
+.seg{display:inline-flex;flex-wrap:wrap;border:1px solid var(--ln2)}
+.seg>button{min-height:34px;padding:0 12px;border:0;border-right:1px solid var(--ln2);background:none;color:var(--ink2);font:500 11px/1 var(--mono);letter-spacing:.06em;text-transform:uppercase;cursor:pointer;white-space:nowrap}
+.seg>button:last-child{border-right:0}
+.seg>button:hover:not(:disabled){color:var(--ink);background:var(--ln)}
+.seg>button[aria-pressed=true],.seg>button[aria-selected=true]{background:var(--ink);color:var(--pane)}
+.seg>button:disabled{opacity:.4;cursor:not-allowed;text-decoration:line-through}
+.seg.wide{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:1px;background:var(--ln2)}
+.seg.wide>button{border:0;background:var(--pane);white-space:normal;line-height:1.25;padding:6px 8px}
+.seg.wide>button[aria-pressed=true]{background:var(--ink)}
+#res{grid-auto-flow:row;grid-template-columns:repeat(3,minmax(0,1fr))}
+select,input[type=number]{background:var(--pane);border:1px solid var(--ln2);color:var(--ink);min-height:34px;padding:0 10px;font:500 12.5px/1.3 var(--mono)}
+select{appearance:none;-webkit-appearance:none;padding-right:28px;background-image:linear-gradient(45deg,transparent 50%,var(--ink3) 50%),linear-gradient(-45deg,transparent 50%,var(--ink3) 50%);background-position:calc(100% - 15px) 50%,calc(100% - 10px) 50%;background-size:5px 5px;background-repeat:no-repeat}
+select option{background:var(--pane);color:var(--ink)}
+select:focus,input:focus{border-color:var(--sig);outline:none}
+input[type=number]{width:104px}
+input[type=checkbox]{appearance:none;-webkit-appearance:none;width:15px;height:15px;margin:0;flex:none;border:1px solid var(--ln3);background:transparent;display:inline-grid;place-content:center;cursor:pointer}
+input[type=checkbox]:hover{border-color:var(--sig)}
+input[type=checkbox]:checked{background:var(--sig);border-color:var(--sig)}
+input[type=checkbox]:checked::before{content:"";width:8px;height:4px;border-left:1.8px solid var(--sig-ink);border-bottom:1.8px solid var(--sig-ink);transform:translateY(-1px) rotate(-45deg)}
+label.chk{display:flex;align-items:center;gap:9px;min-height:34px;cursor:pointer;font-size:13.5px}
+.badge{display:inline-flex;align-items:center;gap:7px;height:24px;padding:0 8px;border:1px solid var(--ln2);color:var(--ink2);font:500 10.5px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;white-space:nowrap}
+.badge::before{content:"";width:6px;height:6px;background:var(--ink3);flex:none}
+.badge.ok::before{background:var(--ok)}
+.badge.live::before{background:var(--sig)}
+.lab{font:500 10.5px/1.2 var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--ink2)}
+.lab::before{content:"// ";color:var(--sigt)}
+.slab{display:flex;justify-content:space-between;gap:8px;font:500 10.5px/1 var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--ink2);padding-bottom:8px;margin:16px 0 10px;border-bottom:1px solid var(--ln);position:relative}
+.slab::after{content:"";position:absolute;left:0;bottom:-1px;width:36px;height:2px;background:var(--sig)}
+
+/* windows: title band with signal square, body, close */
+.dock{position:fixed;z-index:100;top:calc(var(--tb) + var(--g));left:var(--g);bottom:var(--g);width:var(--dock);display:flex;flex-direction:column;gap:14px;overflow-y:auto;overflow-x:hidden;pointer-events:none;padding:4px;margin:-4px;scrollbar-width:thin}
+.win{position:relative;pointer-events:auto;background:var(--pane);border:1px solid var(--ln3);box-shadow:var(--shadow);flex:none}
+.win[hidden]{display:none}
+.band{display:flex;align-items:center;gap:10px;min-height:36px;padding:0 4px 0 12px;border-bottom:1px solid var(--ln);background:var(--pane2)}
+.band h2{flex:1;display:flex;align-items:center;gap:10px;font:500 11.5px/1.3 var(--mono);letter-spacing:.08em;text-transform:uppercase}
+.band h2::before{content:"";width:8px;height:8px;border:1px solid var(--sig);flex:none}
+/* the window in use: filled title square and signal corner ticks, as in ENSIO OS */
+.win:focus-within .band h2::before,.info:focus-within .band h2::before{background:var(--sig)}
+.win:focus-within.ticks::after,.info:focus-within.ticks::after{--c:var(--sig)}
+.band .x,.band .mn{width:32px;min-height:30px;border:0;background:none;color:var(--ink2);font:400 18px/1 var(--sans);cursor:pointer}
+.band .x:hover{background:var(--sig);color:var(--sig-ink)}
+.band .mn:hover{background:var(--ln);color:var(--ink)}
+.win.min .body{display:none}
+.win.min .band{border-bottom:0}
+.body{padding:12px 14px 14px}
+.body>p,.body .note{font-size:13.5px;color:var(--ink2)}
+.row{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:8px 0}
+ol.how{margin:4px 0 10px;padding-left:18px;font-size:13.5px;color:var(--ink2)}
+ol.how li{margin:3px 0}
+.note b{color:var(--sigt);font-weight:600}
+.status{font:500 12px/1.45 var(--mono);color:var(--ink2);min-height:1.45em;margin-top:6px;overflow-wrap:anywhere}
+.status.err{color:var(--errt)}
+.prog{height:4px;background:var(--ln);overflow:hidden;margin:10px 0 4px}
+.prog i{display:block;height:100%;width:0;background:var(--sig);transition:width .2s}
+.thumb{display:flex;gap:12px;align-items:center;margin-top:12px;font-size:13px;color:var(--ink2)}
+.thumb img{width:76px;height:54px;object-fit:cover;background:var(--pane2);border:1px solid var(--ln2);flex:none}
+.stored{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:8px 0;padding:8px 10px;border:1px solid var(--ln2);border-left:3px solid var(--ok);font-size:13px}
+.stored span{flex:1 1 140px}
+ol.stages{list-style:none;margin:10px 0 0;padding:0;font:500 11.5px/1.4 var(--mono)}
+ol.stages li{display:flex;justify-content:space-between;gap:10px;padding:5px 0;border-bottom:1px solid var(--ln);color:var(--ink3)}
 ol.stages li.on{color:var(--ink)}
-ol.stages li.on::after{content:"";width:8px;height:8px;margin:auto 0;border-radius:50%;background:var(--acc);animation:p 1s infinite alternate}
-@keyframes p{to{opacity:.2}}
-section.more{margin:34px auto 0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,460px),1fr));gap:30px}
-.more p,.more li{font-size:16px;max-width:68ch}
-.bars{margin:10px 0}
-.bars div{display:grid;grid-template-columns:minmax(0,13em) minmax(0,1fr) 4.5em;gap:10px;align-items:center;font-size:14px;padding:3px 0}
-.bars i{display:block;height:14px;background:var(--ink);border-radius:2px}
-.bars i.a{background:var(--acc)}
-.bars em{font-style:normal;text-align:right;font-variant-numeric:tabular-nums}
-table{border-collapse:collapse;font-size:14px;width:100%;font-variant-numeric:tabular-nums}
-th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:top}
-th{font-weight:600}
-td.n,th.n{text-align:right}
-footer{margin:36px auto 0;padding:18px 20px 40px;border-top:1px solid var(--line);font-size:14px;color:var(--mute)}
-@media(max-width:600px){.bars div{grid-template-columns:minmax(0,9em) minmax(0,1fr) 4em}.stage{height:56vh}}
-@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+ol.stages li.on::after{content:"";width:7px;height:7px;margin:auto 0;background:var(--sig);animation:p .8s infinite alternate}
+@keyframes p{to{opacity:.15}}
+
+/* readouts (relevés) along the top of the workspace */
+.readout{top:calc(var(--tb) + var(--g));left:var(--dl);right:var(--dr);display:grid;grid-template-columns:repeat(4,minmax(0,1fr));padding:0}
+.readout div{padding:9px 14px 10px;border-right:1px solid var(--ln)}
+.readout div:last-child{border-right:0}
+.readout.two{grid-template-columns:repeat(2,minmax(0,1fr))}
+.readout.two div:nth-child(2){border-right:0}
+.readout.two div:nth-child(-n+2){border-bottom:1px solid var(--ln)}
+.readout b{display:block;font:500 clamp(18px,2vw,26px)/1.15 var(--sans);letter-spacing:-.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.readout span{display:block;font:500 10px/1.3 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--ink3);margin-top:3px}
+.readout .acc b{color:var(--sigt)}
+
+/* view bar: refinement steps, mesh options, depth scale */
+.viewbar{bottom:var(--g);left:var(--dl);right:var(--dr);padding:8px 14px 8px}
+.vrow{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px}
+.vrow .sp{flex:1}
+.scale{position:relative;margin-top:8px;padding-top:12px}
+#bar{display:block;width:100%;height:12px}
+#ptr{position:absolute;top:0;width:0;height:28px;border-left:2px solid var(--sig);display:none}
+#ptr::before{content:"";position:absolute;left:-6px;top:0;border:5px solid transparent;border-top:8px solid var(--sig)}
+.ticks2{position:relative;height:18px;font:500 10.5px/1 var(--mono);color:var(--ink2)}
+.ticks2 span{position:absolute;top:4px;white-space:nowrap}
+.scale-cap{display:flex;justify-content:space-between;gap:12px;font:500 10px/1.3 var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--ink3)}
+#scale-v{color:var(--sigt)}
+
+/* about window */
+.info{z-index:200;background:var(--pane);box-shadow:var(--shadow);top:calc(var(--tb) + var(--g));right:var(--g);bottom:var(--g);width:min(580px,calc(100% - var(--dock) - 4 * var(--g)));display:flex;flex-direction:column}
+.info[hidden]{display:none}
+.info .body{overflow-y:auto;flex:1}
+.info p,.info li{font-size:14px;color:var(--ink2);max-width:68ch}
+.info ul{padding-left:18px;margin:0 0 10px}
+.bars div{display:grid;grid-template-columns:minmax(0,14em) minmax(0,1fr) 4.5em;gap:10px;align-items:center;font-size:13px;padding:3px 0}
+.bars i{display:block;height:10px;background:var(--ink)}
+.bars i.a{background:var(--sig)}
+.bars em{font:500 11.5px/1 var(--mono);font-style:normal;text-align:right}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;font-size:13px;width:100%}
+th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--ln);vertical-align:top}
+th{font:500 10px/1.3 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--ink3)}
+td.n,th.n{text-align:right;white-space:nowrap;font-family:var(--mono);font-size:12px}
+.credit{font-size:12.5px;color:var(--ink3);border-top:1px solid var(--ln);padding-top:12px;margin-top:16px}
+
+/* panels hidden: only the brand bar and a way back */
+body.bare #dock,body.bare #readout,body.bare #viewbar,body.bare #w-info,body.bare #wins,body.bare #badge{display:none!important}
+
+@media (max-width:899px){
+  :root{--g:8px}
+  .top{flex-wrap:wrap;gap:8px;padding:5px 5px 5px 10px}
+  .brand{gap:8px}
+  #bare{padding:6px 8px}
+  .brand span{display:none}
+  #tabs{order:5;flex:1 0 100%;flex-wrap:nowrap;overflow-x:auto}
+  #badge{display:none}
+  .readout{left:var(--g)}
+  .readout div{padding:6px 9px 7px}
+  .readout b{font-size:16px}
+  .readout span{font-size:9px;letter-spacing:.04em}
+  .dock{z-index:150;top:auto;left:var(--g);right:var(--g);bottom:var(--g);width:auto;max-height:62%;margin:0;padding:0}
+  .viewbar{left:var(--g)}
+  .info{top:auto;left:var(--g);width:auto;max-height:72%}
+  #wins>button{padding:0 7px}
+  .readout,.viewbar{right:var(--g)}
+}
+@media (max-width:599px){.readout b{font-size:15px}}
+@media (pointer:coarse){.btn,.seg>button,select,input[type=number]{min-height:44px}label.chk{min-height:44px}.band .x{min-height:40px;width:44px}input[type=number]{font-size:16px}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}.btn:active:not(:disabled){transform:none}}
 </style>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
 </head>
 <body>
-<header class="wrap">
-  <h1>MoGe-3, running in your browser</h1>
-  <p class="lede">One photo in, metric 3D out: a point map, depth in metres, surface normals and the camera's field of view, at your photo's full resolution. The model runs on your own GPU through WebGPU (or the CPU as a fallback): the hosted 370-million-parameter ViT-Large, or the 1.25-billion-parameter ViT-Giant from Microsoft's own checkpoint file. Your photo never leaves this page.</p>
+<div id="stage">
+  <canvas id="gl"></canvas>
+  <canvas id="flat" hidden></canvas>
+  <svg id="ov" hidden></svg>
+</div>
+<span class="hint" id="hint"></span>
+<div id="drop">Drop the photo or model.pt here</div>
+
+<header class="fl top ticks" id="top">
+  <div class="brand"><i></i><b>MoGe-3</b><span>Metric 3D from one photo</span></div>
+  <nav class="seg" role="tablist" aria-label="View" id="tabs"></nav>
+  <span class="sp"></span>
+  <span class="badge" id="badge">Sample result</span>
+  <span class="seg" id="wins" aria-label="Windows"></span>
+  <button class="btn ghost" id="bare" title="Hide or show every panel (H)">Hide panels</button>
 </header>
 
-<section class="wrap readout" aria-live="polite">
-  <div class="acc"><b id="r-fov">–</b><span>Horizontal × vertical field of view</span></div>
-  <div><b id="r-depth">–</b><span>Median depth of the scene</span></div>
+<section class="fl readout ticks" id="readout" aria-live="polite">
+  <div class="acc"><b id="r-fov">–</b><span>Field of view, h × v</span></div>
+  <div><b id="r-depth">–</b><span>Median depth</span></div>
   <div><b id="r-pts">–</b><span id="r-pts-l">Valid 3D points</span></div>
   <div><b id="r-time">–</b><span id="r-time-l">Inference time</span></div>
 </section>
 
-<main class="wrap">
-  <div class="row" style="margin-top:0">
-    <nav class="tabs" role="tablist" aria-label="View" id="tabs"></nav>
-  </div>
-  <div class="stage" id="stage">
-    <canvas id="gl"></canvas>
-    <canvas id="flat" hidden></canvas>
-    <svg id="ov" hidden></svg>
-    <span class="badge" id="badge">Sample result</span>
-    <span class="hint" id="hint"></span>
-    <div class="drop">Drop the photo to load it</div>
-  </div>
-  <div class="row">
-    <span class="lab" id="steps-l">Refinement passes shown</span>
-    <span class="seg" id="steps"></span>
-    <label class="chk" id="edges-l"><input type="checkbox" id="edges" checked> Cut mesh at depth edges</label>
-    <button id="reset">Orbit view</button>
-    <button id="camview">Camera viewpoint</button>
-    <button id="clear-m" hidden>Clear measurement</button>
-  </div>
-  <div class="scale" id="scale">
-    <div id="ptr"></div>
-    <canvas id="bar" height="20"></canvas>
-    <div class="ticks" id="ticks"></div>
-    <div class="scale-cap"><span id="scale-l">Depth in metres, near to far (spaced by inverse depth)</span><span id="scale-v"></span></div>
-  </div>
-</main>
-
-<section class="wrap controls">
-  <div class="card">
-    <h2>Model</h2>
-    <p id="m-info">Not loaded yet. Pick where the weights come from, then load.</p>
-    <div class="row" style="margin-top:0"><span class="seg" id="src">
-      <button data-s="hosted" aria-pressed="true">ViT-L, hosted 8-bit</button>
-      <button data-s="file" aria-pressed="false">Official model.pt, full precision</button>
-    </span></div>
-    <p id="src-hosted">A one-time download of about 540 MB (8-bit weights plus the onnxruntime WebAssembly engine). Your browser keeps the weights afterwards when it can.</p>
-    <div id="src-file" hidden>
-      <ol class="how">
-        <li>Download Microsoft's checkpoint: <a href="https://huggingface.co/microsoft/moge-3-vitg/resolve/main/model.pt">ViT-Giant, 5.0 GB</a> (the largest, most accurate MoGe-3) or <a href="https://huggingface.co/microsoft/moge-3-vitl/resolve/main/model.pt">ViT-Large, 1.5 GB</a>.</li>
-        <li>Choose the downloaded model.pt here or drop it on the page. It is read on this device, never uploaded, and needs to be picked again on your next visit.</li>
-      </ol>
-      <label class="btn" id="ck-pick">Choose model.pt<input type="file" id="ckpt" accept=".pt,.pth"></label>
-      <span class="status" id="ck-name"></span>
+<aside class="dock" id="dock">
+  <section class="win ticks" id="w-model" aria-labelledby="h-model">
+    <header class="band"><h2 id="h-model">Model</h2><button class="mn" data-m="model" aria-expanded="true" aria-label="Fold the model window" title="Fold the model window">–</button><button class="x" data-w="model" aria-label="Close the model window" title="Close the model window">×</button></header>
+    <div class="body">
+      <p id="m-info">Not loaded yet. Choose the weights, then load them.</p>
+      <span class="seg wide" id="src">
+        <button data-s="hosted" aria-pressed="true">Hosted ViT-L</button>
+        <button data-s="file" aria-pressed="false">Official model.pt</button>
+      </span>
+      <p class="note" id="src-hosted" style="margin-top:10px">About 540 MB of 8-bit weights, downloaded once and kept by your browser.</p>
+      <div id="src-file" hidden>
+        <div id="stored"></div>
+        <p class="note" id="how-short" hidden>Downloads: <a href="https://huggingface.co/microsoft/moge-3-vitg/resolve/main/model.pt">ViT-Giant, 5.0 GB</a> · <a href="https://huggingface.co/microsoft/moge-3-vitl/resolve/main/model.pt">ViT-Large, 1.5 GB</a></p>
+        <ol class="how" id="how">
+          <li>Download Microsoft's checkpoint: <a href="https://huggingface.co/microsoft/moge-3-vitg/resolve/main/model.pt">ViT-Giant, 5.0 GB</a> (the largest, most accurate MoGe-3) or <a href="https://huggingface.co/microsoft/moge-3-vitl/resolve/main/model.pt">ViT-Large, 1.5 GB</a>.</li>
+          <li>Choose the downloaded model.pt here, or drop it anywhere. It is read on this device at full precision and never uploaded.</li>
+        </ol>
+        <div class="row">
+          <label class="btn" id="ck-pick">Choose model.pt<input type="file" id="ckpt" accept=".pt,.pth"></label>
+          <span class="status" id="ck-name" style="margin:0"></span>
+        </div>
+        <label class="chk"><input type="checkbox" id="keep" checked> Keep a copy in this browser, so there is nothing to pick next time</label>
+      </div>
+      <div class="row">
+        <select id="ep" aria-label="Backend">
+          <option value="auto">Auto (WebGPU)</option>
+          <option value="webgpu">WebGPU · GPU</option>
+          <option value="wasm">WebAssembly · CPU</option>
+        </select>
+        <button class="btn p" id="load">Load model</button>
+      </div>
+      <div class="prog" id="m-prog" hidden><i></i></div>
+      <div class="status" id="m-status"></div>
     </div>
-    <div class="row">
-      <select id="ep" aria-label="Backend">
-        <option value="auto">Auto: WebGPU if available</option>
-        <option value="webgpu">WebGPU (GPU)</option>
-        <option value="wasm">WebAssembly (CPU, slow)</option>
-      </select>
-      <button class="primary" id="load">Load model</button>
-    </div>
-    <div class="prog" id="m-prog" hidden><i></i></div>
-    <div class="status" id="m-status"></div>
-  </div>
-  <div class="card">
-    <h2>Photo</h2>
-    <p>Any JPEG, PNG or WebP, kept up to 4,096 px on its long side. You can also drop or paste an image anywhere on the page.</p>
-    <label class="btn" id="pick">Choose a photo<input type="file" id="file" accept="image/*"></label>
-    <div class="thumb"><img id="thumb" alt=""><span id="thumb-l">Office scene, an example image from the MoGe repository</span></div>
-  </div>
-  <div class="card">
-    <h2>Run</h2>
-    <div class="row" style="margin-top:0"><span class="lab">Resolution</span><span class="seg" id="res"></span></div>
-    <p class="note" id="res-note"></p>
-    <label class="chk"><input type="checkbox" id="full" checked> Output at the photo's size, like the official code</label>
-    <div class="row"><span class="lab">Refinement passes</span><span class="seg" id="passes"></span></div>
-    <div class="row"><label class="lab" for="fov">Known horizontal FOV, degrees</label><input type="number" id="fov" min="5" max="170" step="0.1" placeholder="estimate"></div>
-    <button class="primary" id="run" disabled>Run MoGe-3</button>
-    <ol class="stages" id="stages"></ol>
-    <div class="status" id="r-status"></div>
-  </div>
-</section>
+  </section>
 
-<section class="wrap more">
-  <div>
-    <h2>Where the time goes</h2>
+  <section class="win ticks" id="w-photo" aria-labelledby="h-photo">
+    <header class="band"><h2 id="h-photo">Photo</h2><button class="mn" data-m="photo" aria-expanded="true" aria-label="Fold the photo window" title="Fold the photo window">–</button><button class="x" data-w="photo" aria-label="Close the photo window" title="Close the photo window">×</button></header>
+    <div class="body">
+      <div class="thumb" style="margin-top:0"><img id="thumb" alt=""><span id="thumb-l">Office scene, an example image from the MoGe repository</span></div>
+      <div class="row" style="margin-bottom:0"><label class="btn" id="pick">Choose a photo<input type="file" id="file" accept="image/*"></label><span class="note" style="flex:1 1 100px;font-size:12.5px">or drop or paste one anywhere</span></div>
+    </div>
+  </section>
+
+  <section class="win ticks" id="w-run" aria-labelledby="h-run">
+    <header class="band"><h2 id="h-run">Run</h2><button class="mn" data-m="run" aria-expanded="true" aria-label="Fold the run window" title="Fold the run window">–</button><button class="x" data-w="run" aria-label="Close the run window" title="Close the run window">×</button></header>
+    <div class="body">
+      <div class="lab" style="margin-bottom:6px">Resolution</div>
+      <span class="seg wide" id="res"></span>
+      <p class="note" id="res-note" style="margin-top:8px"></p>
+      <label class="chk"><input type="checkbox" id="full" checked> Output at the photo's size, like the official code</label>
+      <div class="row"><span class="lab">Refinement passes</span><span class="seg" id="passes"></span></div>
+      <div class="row"><label class="lab" for="fov" title="If you know the camera's horizontal field of view, enter it; otherwise MoGe-3 estimates it">Horizontal FOV, °</label><input type="number" id="fov" min="5" max="170" step="0.1" placeholder="estimate"></div>
+      <button class="btn pri" id="run" disabled style="width:100%">Run MoGe-3</button>
+      <ol class="stages" id="stages"></ol>
+      <div class="status" id="r-status"></div>
+    </div>
+  </section>
+</aside>
+
+<section class="fl info ticks" id="w-info" aria-labelledby="h-info" hidden>
+  <header class="band"><h2 id="h-info">About this port</h2><button class="x" data-w="info" aria-label="Close the about window" title="Close the about window">×</button></header>
+  <div class="body">
+    <div class="slab" style="margin-top:4px">Where the time goes</div>
     <p id="bars-l">Precomputed sample, run by this same JavaScript pipeline on a 4-core CPU.</p>
     <div class="bars" id="bars"></div>
-    <h2 style="margin-top:26px">How it runs here</h2>
+    <div class="slab">How it runs here</div>
     <p>MoGe-3 keeps MoGe-2's DINOv2 encoder (ViT-L, or ViT-G in the giant model) and convolutional heads, which predict (u, v, log z), a normal, a validity mask and a metric scale per pixel. It then adds a sparse 3D U-Net that voxelizes the log-depth map (256 bins per log unit) and corrects it three times.</p>
-    <p>The official refiner needs CUDA sparse-convolution kernels. In this page every 3×3×3 submanifold convolution is rewritten as neighbour-table gathers plus matrix multiplies, so both networks are plain ONNX graphs run by onnxruntime-web. The voxel hashing, pooling and neighbour tables are rebuilt in JavaScript before each pass, and the focal length and depth shift come from a port of the same Levenberg–Marquardt solve the reference uses.</p>
+    <p>The official refiner needs CUDA sparse-convolution kernels. Here every 3×3×3 submanifold convolution is rewritten as neighbour-table gathers plus matrix multiplies, so both networks are plain ONNX graphs run by onnxruntime-web. The voxel hashing, pooling and neighbour tables are rebuilt in JavaScript before each pass, and the focal length and depth shift come from a port of the same Levenberg–Marquardt solve the reference uses.</p>
     <p>The hosted ViT-L weights ship as 8-bit integers with one half-precision scale per 64 values: 370 MB instead of 1.48 GB, expanded to 32-bit floats on your device. With Microsoft's own model.pt the page reads the original 32-bit tensors straight from the file (a PyTorch zip archive, parsed in JavaScript) and places each one where the graph expects it, so nothing is rounded.</p>
     <p>Attention runs one head at a time, so no GPU buffer holds every head's scores at once. The network works on a grid of 16 × the token grid; like the official code, the result is then resized to the photo with bilinear interpolation before the focal length and depth shift are solved.</p>
-  </div>
-  <div>
-    <h2>Agreement with the reference</h2>
-    <p>Measured on the office example at 1,200 tokens (672 × 448 model map, 800 × 532 output).</p>
+    <div class="slab">Agreement with the reference</div>
+    <p>Office example at 1,200 tokens (672 × 448 model map, 800 × 532 output).</p>
     <div class="scroll">
       <table>
-        <thead><tr><th>Compared</th><th class="n">Depth, mean rel. diff.</th><th class="n">Normals, mean</th><th class="n">FOV</th></tr></thead>
+        <thead><tr><th>Compared</th><th class="n">Depth, mean rel.</th><th class="n">Normals</th><th class="n">FOV</th></tr></thead>
         <tbody>
           <tr><td>This page with the official ViT-L model.pt vs official PyTorch infer(), at photo size</td><td class="n">0.0009%</td><td class="n">0.004°</td><td class="n">identical</td></tr>
-          <tr><td>ONNX graphs + gather refiner (fp32) vs official PyTorch model</td><td class="n">0.023%</td><td class="n">–</td><td class="n">66.774° vs 66.764°</td></tr>
-          <tr><td>8-bit weights of this page vs fp32 weights</td><td class="n">0.088%</td><td class="n">0.19°</td><td class="n">66.751° vs 66.774°</td></tr>
+          <tr><td>ONNX graphs + gather refiner (fp32) vs official PyTorch model</td><td class="n">0.023%</td><td class="n">–</td><td class="n">66.774° / 66.764°</td></tr>
+          <tr><td>8-bit hosted weights vs fp32 weights</td><td class="n">0.088%</td><td class="n">0.19°</td><td class="n">66.751° / 66.774°</td></tr>
           <tr><td>This JavaScript pipeline vs its Python mirror, same weights</td><td class="n">0.0004%</td><td class="n">0.00004°</td><td class="n">identical</td></tr>
         </tbody>
       </table>
     </div>
-    <p style="margin-top:12px">Mask agreement was 100% in every comparison. The largest per-pixel differences sit on depth discontinuities, where a voxel can land in the neighbouring bin.</p>
-    <h2 style="margin-top:26px">Limits</h2>
+    <p style="margin-top:10px">Mask agreement was 100% in every comparison. The largest per-pixel differences sit on depth discontinuities, where a voxel can land in the neighbouring bin.</p>
+    <div class="slab">Limits</div>
     <ul>
       <li>Ultra (3,600 tokens) is the most MoGe-3 was trained for. Extreme (6,400) and Max (10,000) add fine detail, but the overall shape drifts: on our test photos the field of view moved by 1.5° to 5°.</li>
       <li>Settings that need a bigger GPU buffer than your adapter allows are switched off once the model is loaded. ViT-G at 3,600 tokens needs about 480 MB in one buffer.</li>
       <li>ViT-Giant needs WebGPU and about 5 GB of GPU memory, plus 5 GB of RAM while it loads. The CPU fallback runs single-threaded here, takes minutes per photo and can only hold ViT-L.</li>
-      <li>Nothing can be downloaded from this page; the result lives in the viewer.</li>
+      <li>This page can only reach its own server: it cannot fetch Microsoft's file from Hugging Face itself, which is why ViT-Giant comes from your own download. A kept copy lives in this browser's storage for this page only.</li>
     </ul>
+    <p class="credit">Unofficial browser port of <a href="https://github.com/microsoft/MoGe">MoGe</a> (Wang et al., Microsoft Research), using the <a href="https://huggingface.co/microsoft/moge-3-vitl">moge-3-vitl</a> and <a href="https://huggingface.co/microsoft/moge-3-vitg">moge-3-vitg</a> checkpoints. MoGe code is MIT-licensed; the model weights are CC BY-NC-SA 4.0, non-commercial use only. This page redistributes the ViT-L weights re-quantized to 8 bits under the same license; ViT-G is only read from your own download. Inference by <a href="https://onnxruntime.ai">onnxruntime-web</a> (MIT), 3D view by <a href="https://threejs.org">three.js</a> (MIT).</p>
   </div>
 </section>
 
-<footer class="wrap">
-  Unofficial browser port of <a href="https://github.com/microsoft/MoGe">MoGe</a> (Wang et al., Microsoft Research), using the <a href="https://huggingface.co/microsoft/moge-3-vitl">moge-3-vitl</a> and <a href="https://huggingface.co/microsoft/moge-3-vitg">moge-3-vitg</a> checkpoints. MoGe code is MIT-licensed; the model weights are CC BY-NC-SA 4.0, non-commercial use only. This page redistributes the ViT-L weights re-quantized to 8 bits under the same license; ViT-G is only read from your own download. Inference by <a href="https://onnxruntime.ai">onnxruntime-web</a> (MIT), 3D view by <a href="https://threejs.org">three.js</a> (MIT).
+<footer class="fl viewbar ticks" id="viewbar">
+  <div class="vrow">
+    <span class="lab" id="steps-l">Refinement shown</span>
+    <span class="seg" id="steps"></span>
+    <label class="chk" id="edges-l"><input type="checkbox" id="edges" checked> Cut mesh at depth edges</label>
+    <span class="sp"></span>
+    <button class="btn" id="reset">Orbit view</button>
+    <button class="btn" id="camview">Camera viewpoint</button>
+    <button class="btn" id="clear-m" hidden>Clear measurement</button>
+  </div>
+  <div class="scale" id="scale">
+    <div id="ptr"></div>
+    <canvas id="bar" height="12"></canvas>
+    <div class="ticks2" id="ticks"></div>
+    <div class="scale-cap"><span id="scale-l">Depth in metres, near to far</span><span id="scale-v"></span></div>
+  </div>
 </footer>
 
 <script type="module">
@@ -230,31 +352,38 @@ import { tokenGrid, depthEdges, bufferNeed } from './moge3.js';
 const $ = (id) => document.getElementById(id);
 const nf = new Intl.NumberFormat();
 const TABS = [['3d', '3D'], ['depth', 'Depth'], ['normal', 'Normals'], ['mask', 'Mask'], ['refine', 'Refinement'], ['photo', 'Photo']];
+const WINS = [['model', 'Model'], ['photo', 'Photo'], ['run', 'Run'], ['info', 'About']];
 const RES = [['Low', 1200], ['Medium', 1800], ['High', 2400], ['Ultra', 3600], ['Extreme', 6400], ['Max', 10000]];
 const TRAINED = 3600, MAXPX = 4096, MAX3D = 3e6;
+const ARCH = { vitl: 'ViT-Large', vitg: 'ViT-Giant' };
 const HINTS = {
-  '3d': 'Drag to orbit, scroll or pinch to zoom, right-drag to pan',
+  '3d': 'Drag to orbit · scroll or pinch to zoom · right-drag to pan · H hides the panels',
   depth: 'Click two points to measure the distance between them',
   normal: 'Surface orientation: red faces right, green up, blue toward the camera',
   mask: 'Shaded pixels are where the model predicts no finite geometry (sky, far background)',
   refine: 'Relative depth change made by the sparse 3D refiner, versus the dense prediction',
   photo: 'Click two points to measure the distance between them',
 };
-const S = { R: null, step: 0, tab: '3d', photo: null, rgba: null, pw: 0, ph: 0, worker: null, ready: false, busy: false, tokens: 1200, passes: 3, measure: [], gpu: null, ep: null, src: 'hosted', ckpt: null, model: null };
+const S = { R: null, step: 0, tab: '3d', photo: null, rgba: null, pw: 0, ph: 0, worker: null, ready: false, busy: false, tokens: 1200, passes: 3, measure: [], gpu: null, ep: null, src: 'hosted', ckpt: null, ckptStored: false, model: null, free: { l: 12, t: 80, r: 12, b: 12 } };
+const narrow = matchMedia('(max-width: 899px)');
 
 // ---------- small helpers
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const mb = (b) => (b / 1048576).toFixed(0);
+const gb = (b) => (b / 1e9).toFixed(2);
 const secs = (ms) => (ms >= 10000 ? (ms / 1000).toFixed(0) : (ms / 1000).toFixed(1)) + ' s';
 const HALF = new Float32Array(65536);
 for (let h = 0; h < 65536; h++) { const s = h & 0x8000 ? -1 : 1, e = (h >> 10) & 31, m = h & 1023; HALF[h] = e === 0 ? s * m * 2 ** -24 : e === 31 ? (m ? NaN : s * Infinity) : s * (1 + m / 1024) * 2 ** (e - 15); }
-const RAMP = [[13, 8, 135], [84, 2, 163], [139, 10, 165], [185, 50, 137], [219, 92, 104], [244, 136, 73], [254, 188, 43], [240, 249, 33]];
+// depth ramp in the ENSIO blues, far (deep blue) to near (white); luminance rises monotonically
+const RAMP = [[33, 47, 97], [44, 80, 160], [24, 132, 205], [11, 187, 239], [150, 226, 248], [250, 252, 255]];
 const ramp = (t, out, o) => { t = Math.min(Math.max(t, 0), 1) * (RAMP.length - 1); const i = Math.min(Math.floor(t), RAMP.length - 2), f = t - i, a = RAMP[i], b = RAMP[i + 1]; out[o] = a[0] + (b[0] - a[0]) * f; out[o + 1] = a[1] + (b[1] - a[1]) * f; out[o + 2] = a[2] + (b[2] - a[2]) * f; };
-const HEAT = (t, out, o) => { t = Math.min(Math.max(t, 0), 1); if (t < 0.6) { const f = t / 0.6; out[o] = 20 + 235 * f; out[o + 1] = 20 + 59 * f; out[o + 2] = 24 - 24 * f; } else { const f = (t - 0.6) / 0.4; out[o] = 255; out[o + 1] = 79 + 176 * f; out[o + 2] = 255 * f; } };
+// refinement change: deep blue to signal rose to white
+const HEAT = (t, out, o) => { t = Math.min(Math.max(t, 0), 1); if (t < 0.6) { const f = t / 0.6; out[o] = 20 + 211 * f; out[o + 1] = 32 + 14 * f; out[o + 2] = 60 + 78 * f; } else { const f = (t - 0.6) / 0.4; out[o] = 231 + 24 * f; out[o + 1] = 46 + 209 * f; out[o + 2] = 138 + 117 * f; } };
 function quantile(arr, qs) { const a = Float32Array.from(arr).sort(); return qs.map((q) => a[Math.min(a.length - 1, Math.floor(q * (a.length - 1)))]); }
 
 // ---------- UI scaffolding
 $('tabs').innerHTML = TABS.map(([k, l]) => `<button role="tab" id="tab-${k}" data-k="${k}" aria-selected="${k === S.tab}">${l}</button>`).join('');
+$('wins').innerHTML = WINS.map(([k, l]) => `<button data-w="${k}" aria-pressed="false" aria-controls="w-${k}">${l}</button>`).join('');
 $('res').innerHTML = RES.map(([l, t]) => `<button data-t="${t}" aria-pressed="${t === S.tokens}" title="${nf.format(t)} tokens">${l}</button>`).join('');
 resNote();
 $('passes').innerHTML = [0, 1, 2, 3].map((p) => `<button data-p="${p}" aria-pressed="${p === S.passes}">${p}</button>`).join('');
@@ -276,6 +405,63 @@ $('edges').onchange = () => show();
 $('reset').onclick = () => { resetCam(); draw3d(); };
 $('camview').onclick = () => { resetCam(true); draw3d(); };
 $('clear-m').onclick = () => { S.measure = []; drawOverlay(); };
+
+// ---------- floating windows and the free part of the workspace
+function openWin(k, on) {
+  $('w-' + k).hidden = !on;
+  if (on && narrow.matches) for (const [o] of WINS) if (o !== k) $('w-' + o).hidden = true;  // phones: one sheet at a time
+  if (on) document.body.classList.remove('bare');
+  syncWins(); layout();
+}
+function syncWins() {
+  for (const b of $('wins').children) b.setAttribute('aria-pressed', !$('w-' + b.dataset.w).hidden);
+  const bare = document.body.classList.contains('bare');
+  $('bare').textContent = narrow.matches ? (bare ? 'Show' : 'Hide') : bare ? 'Show panels' : 'Hide panels';
+}
+$('wins').onclick = (e) => { const b = e.target.closest('button'); if (b) openWin(b.dataset.w, $('w-' + b.dataset.w).hidden); };
+for (const x of document.querySelectorAll('.band .x')) x.onclick = () => openWin(x.dataset.w, false);
+for (const x of document.querySelectorAll('.band .mn')) x.onclick = () => {
+  const w = $('w-' + x.dataset.m), min = w.classList.toggle('min');
+  x.textContent = min ? '+' : '–'; x.setAttribute('aria-expanded', !min);
+  x.setAttribute('aria-label', `${min ? 'Unfold' : 'Fold'} the ${x.dataset.m} window`); x.title = x.getAttribute('aria-label');
+};
+function toggleBare() { document.body.classList.toggle('bare'); syncWins(); layout(); }
+$('bare').onclick = toggleBare;
+document.addEventListener('keydown', (e) => {
+  if (e.ctrlKey || e.metaKey || e.altKey || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
+  if (e.key === 'h' || e.key === 'H') toggleBare();
+  else if (e.key === 'Escape' && !$('w-info').hidden) openWin('info', false);
+});
+for (const [k] of WINS) $('w-' + k).hidden = narrow.matches || k === 'info';
+syncWins();
+narrow.addEventListener('change', () => { if (narrow.matches) for (const [k] of WINS) $('w-' + k).hidden = true; else for (const k of ['model', 'photo', 'run']) $('w-' + k).hidden = false; syncWins(); layout(); });
+
+function layout() {
+  const de = document.documentElement.style, W = innerWidth, H = innerHeight, g = narrow.matches ? 8 : 12, bare = document.body.classList.contains('bare');
+  const tb = $('top').getBoundingClientRect().bottom;
+  const dockOpen = !bare && !narrow.matches && ['model', 'photo', 'run'].some((k) => !$('w-' + k).hidden);
+  de.setProperty('--tb', tb + 'px');
+  de.setProperty('--dl', (dockOpen ? 2 * g + $('dock').offsetWidth : g) + 'px');
+  const infoOpen = !bare && !narrow.matches && !$('w-info').hidden;
+  const dl = dockOpen ? 2 * g + $('dock').offsetWidth : g, dr = infoOpen ? 2 * g + $('w-info').offsetWidth : g;
+  de.setProperty('--dr', dr + 'px');
+  $('readout').classList.toggle('two', W - dl - dr < 640);
+  const f = { l: g, t: tb + g, r: g, b: g };
+  if (!bare) {
+    f.t = $('readout').getBoundingClientRect().bottom + g;
+    f.b = H - $('viewbar').getBoundingClientRect().top + g;
+    if (dockOpen) f.l = $('dock').getBoundingClientRect().right + g;
+    if (!$('w-info').hidden && !narrow.matches) f.r = W - $('w-info').getBoundingClientRect().left + g;
+  }
+  if (W - f.l - f.r < 160) f.l = f.r = g;
+  if (H - f.t - f.b < 120) f.b = g;
+  S.free = f;
+  for (const [k, v] of [['--fl', f.l], ['--ft', f.t], ['--fr', f.r], ['--fb', f.b]]) de.setProperty(k, v + 'px');
+  fit3d();
+}
+const layRO = new ResizeObserver(() => layout());
+for (const id of ['top', 'readout', 'viewbar', 'dock', 'w-info']) layRO.observe($(id));
+addEventListener('resize', layout);
 
 function setTab(k) {
   S.tab = k;
@@ -323,16 +509,17 @@ function readout() {
   $('r-fov').textContent = `${f.x.toFixed(1)}° × ${f.y.toFixed(1)}°`;
   $('r-depth').textContent = `${R.med.toFixed(2)} m`;
   $('r-pts').textContent = nf.format(cnt);
-  $('r-pts-l').textContent = `Valid 3D points of ${R.W} × ${R.H} (${nf.format(R.tokens)} tokens)`;
+  $('r-pts-l').textContent = `3D points · ${R.W} × ${R.H} · ${nf.format(R.tokens)} tokens`;
   $('r-time').textContent = secs(R.time.total + (R.time.post || 0));
-  $('r-time-l').textContent = R.sample ? 'Sample, computed offline on a CPU' : `Inference on ${R.ep === 'webgpu' ? 'WebGPU' : 'WebAssembly'}`;
-  $('badge').textContent = R.sample ? 'Precomputed sample' : `Your photo · ${R.ep === 'webgpu' ? 'WebGPU' : 'CPU'}`;
+  $('r-time-l').textContent = R.sample ? 'Sample, computed offline' : `Inference · ${R.ep === 'webgpu' ? 'WebGPU' : 'WebAssembly'}`;
+  $('badge').textContent = R.sample ? 'Precomputed sample' : `Your photo · ${(R.arch || 'ViT-L').replace(/^ViT-(.).*/, 'ViT-$1')} · ${R.ep === 'webgpu' ? 'WebGPU' : 'CPU'}`;
+  $('badge').className = R.sample ? 'badge' : 'badge live';
 }
 function bars() {
   const t = S.R.time, sum = (re) => Object.entries(t).filter(([k]) => re.test(k)).reduce((a, [, v]) => a + v, 0);
   const rows = [
     ['Image resize, position embedding', t.prepare || 0, ''],
-    [`DINOv2 ${S.R.sample ? 'ViT-L' : S.arch || 'ViT-L'} encoder + heads`, t.dense || 0, 'a'],
+    [`DINOv2 ${S.R.sample ? 'ViT-L' : S.R.arch || 'ViT-L'} encoder + heads`, t.dense || 0, 'a'],
     ['Voxel tables in JavaScript', sum(/^index/), ''],
     ['Sparse 3D U-Net refiner', sum(/^refine/), 'a'],
     ['Resize, focal & shift solve, projection', t.post || 0, ''],
@@ -359,7 +546,7 @@ function draw2d() {
     for (let i = 0; i < n; i++) {
       const k = 4 * i;
       if (R.maskBin[i]) { o[k] = c[k]; o[k + 1] = c[k + 1]; o[k + 2] = c[k + 2]; }
-      else { const g = (c[k] + c[k + 1] + c[k + 2]) / 3; o[k] = 0.45 * g + 140; o[k + 1] = 0.45 * g + 43; o[k + 2] = 0.45 * g; }
+      else { const g = (c[k] + c[k + 1] + c[k + 2]) / 3; o[k] = 0.45 * g + 127; o[k + 1] = 0.45 * g + 25; o[k + 2] = 0.45 * g + 76; }
       o[k + 3] = 255;
     }
   } else if (S.tab === 'refine') {
@@ -383,13 +570,13 @@ function drawOverlay() {
   $('clear-m').hidden = !m.length;
   if (!R || !m.length || S.tab === 'refine') { ov.innerHTML = ''; return; }
   const sw = Math.max(R.W, R.H) / 300, xy = (p) => [(p % R.W) + 0.5, Math.floor(p / R.W) + 0.5];
-  let html = m.map((p) => { const [x, y] = xy(p); return `<circle cx="${x}" cy="${y}" r="${sw * 3}" fill="#ff4f00" stroke="#fff" stroke-width="${sw}"/>`; }).join('');
+  let html = m.map((p) => { const [x, y] = xy(p); return `<rect x="${x - sw * 3}" y="${y - sw * 3}" width="${sw * 6}" height="${sw * 6}" style="fill:var(--sig);stroke:var(--e-b05)" stroke-width="${sw}"/>`; }).join('');
   if (m.length === 2) {
     const [x0, y0] = xy(m[0]), [x1, y1] = xy(m[1]), a = point(S.step, m[0]), b = point(S.step, m[1]);
     const dist = Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]), fs = sw * 13;
     const label = dist < 1 ? (dist * 100).toFixed(1) + ' cm' : dist.toFixed(2) + ' m';
-    html = `<line x1="${x0}" y1="${y0}" x2="${x1}" y2="${y1}" stroke="#ff4f00" stroke-width="${sw * 1.5}"/>` + html +
-      `<text x="${(x0 + x1) / 2}" y="${(y0 + y1) / 2 - fs * 0.6}" font-size="${fs}" text-anchor="middle" fill="#fff" stroke="#000" stroke-width="${sw * 1.2}" paint-order="stroke" font-family="Geist,sans-serif" font-weight="600">${label}</text>`;
+    html = `<line x1="${x0}" y1="${y0}" x2="${x1}" y2="${y1}" style="stroke:var(--sig)" stroke-width="${sw * 1.5}"/>` + html +
+      `<text x="${(x0 + x1) / 2}" y="${(y0 + y1) / 2 - fs * 0.6}" font-size="${fs}" text-anchor="middle" style="fill:var(--e-b05);stroke:var(--e-b120);font-family:var(--mono)" stroke-width="${sw * 1.2}" paint-order="stroke" font-weight="500">${label}</text>`;
   }
   ov.innerHTML = html;
 }
@@ -447,13 +634,19 @@ function pointer(t, text) {
   ptr.style.display = 'block'; ptr.style.left = `${(x * 100).toFixed(2)}%`;
   $('scale-v').textContent = text;
 }
-new ResizeObserver(() => drawScale()).observe($('bar'));
+const barRO = new ResizeObserver(() => drawScale());
+barRO.observe($('bar'));
 
 // ---------- 3D view (three.js loads on the side: the other views and the model work without it)
 let THREE = null, renderer = null, cam = null, controls = null, scene = null, mesh = null, view3d = 'loading';
 function fit3d() {
-  const st = $('stage');
-  if (renderer) { renderer.setSize(st.clientWidth, st.clientHeight, false); cam.aspect = st.clientWidth / Math.max(st.clientHeight, 1); cam.updateProjectionMatrix(); draw3d(); }
+  if (!renderer) return;
+  const st = $('stage'), W = st.clientWidth, H = Math.max(st.clientHeight, 1), f = S.free;
+  renderer.setSize(W, H, false);
+  cam.aspect = W / H;
+  // centre the scene in the part of the workspace that no panel covers
+  cam.setViewOffset(W, H, -(f.l - f.r) / 2, -(f.t - f.b) / 2, W, H);
+  cam.updateProjectionMatrix(); draw3d();
 }
 Promise.all([import('three'), import('three/addons/controls/OrbitControls.js')]).then(([T, O]) => {
   THREE = T;
@@ -464,18 +657,22 @@ Promise.all([import('three'), import('three/addons/controls/OrbitControls.js')])
   controls = new O.OrbitControls(cam, renderer.domElement);
   controls.addEventListener('change', () => draw3d());
   view3d = 'ok';
-}).catch(() => { renderer = null; view3d = 'failed'; }).finally(() => { fit3d(); if (S.R) { resetCam(); show(); } });
-const stageRO = new ResizeObserver(fit3d);
-stageRO.observe($('stage'));
+}).catch(() => { renderer = null; view3d = 'failed'; }).finally(() => { layout(); if (S.R) { resetCam(); show(); } });
 function draw3d() { if (renderer && S.tab === '3d') renderer.render(scene, cam); }
 function resetCam(photo = false) {
   if (!renderer || !S.R) return;
-  const r = S.R.med;
-  cam.fov = S.R.fov[S.step].y * 1.08; cam.near = Math.max(S.R.lo * 0.05, 0.005); cam.far = S.R.hi * 20; cam.updateProjectionMatrix();
+  const R = S.R, r = R.med, st = $('stage'), W = st.clientWidth, H = Math.max(st.clientHeight, 1), f = S.free;
+  // widen the lens so the photo's own field of view fits the uncovered part of the workspace
+  const fw = Math.max(W - f.l - f.r, 80) / W, fh = Math.max(H - f.t - f.b, 80) / H;
+  const tx = Math.tan(R.fov[S.step].x * Math.PI / 360), ty = Math.tan(R.fov[S.step].y * Math.PI / 360);
+  const t = Math.max(ty / fh, tx / (fw * W / H)) * 1.06;
+  cam.fov = Math.min(2 * Math.atan(t) * 180 / Math.PI, 150);
+  cam.near = Math.max(R.lo * 0.05, 0.005); cam.far = R.hi * 20;
   // orbit view: swing 28 degrees left and 12 up around the scene centre, so depth reads at once
   const yaw = photo ? 0 : -0.49, pitch = photo ? 0 : 0.21;
   cam.position.set(r * Math.sin(yaw) * Math.cos(pitch), r * Math.sin(pitch), -r + r * Math.cos(yaw) * Math.cos(pitch));
   controls.target.set(0, 0, -r); controls.update();
+  fit3d();
 }
 function build3d() {
   if (!renderer) return;
@@ -507,7 +704,7 @@ function build3d() {
 function show() {
   const three = S.tab === '3d';
   $('gl').hidden = !three; flat.hidden = three; ov.hidden = three;
-  $('hint').textContent = three && !renderer ? (view3d === 'loading' ? 'Loading the 3D viewer…' : 'The 3D view could not start here (no WebGL, or three.js did not load); the other tabs still work') : HINTS[S.tab];
+  $('hint').textContent = three && !renderer ? (view3d === 'loading' ? 'Loading the 3D viewer…' : 'The 3D view could not start here (no WebGL, or three.js did not load); the other views still work') : HINTS[S.tab];
   if (S.tab === 'refine' && S.step === 0) $('hint').textContent = 'Pick a refinement pass above None to see what the refiner changed';
   $('reset').hidden = $('camview').hidden = $('edges-l').hidden = !three;
   if (!S.R) return;
@@ -532,25 +729,80 @@ async function usePhoto(blob, name) {
   if (S.ready && !S.busy) run();
 }
 $('file').onchange = () => { const f = $('file').files[0]; if (f) usePhoto(f, f.name); $('file').value = ''; };
-const stage = $('stage');
-for (const t of ['dragenter', 'dragover']) document.addEventListener(t, (e) => { if ([...e.dataTransfer.types].includes('Files')) { e.preventDefault(); stage.classList.add('over'); } });
-document.addEventListener('dragleave', (e) => { if (!e.relatedTarget) stage.classList.remove('over'); });
+for (const t of ['dragenter', 'dragover']) document.addEventListener(t, (e) => { if ([...e.dataTransfer.types].includes('Files')) { e.preventDefault(); document.body.classList.add('over'); } });
+document.addEventListener('dragleave', (e) => { if (!e.relatedTarget) document.body.classList.remove('over'); });
 const isCkpt = (f) => /\.(pt|pth)$/i.test(f.name);
 document.addEventListener('drop', (e) => {
-  e.preventDefault(); stage.classList.remove('over');
+  e.preventDefault(); document.body.classList.remove('over');
   const files = [...e.dataTransfer.files], ck = files.find(isCkpt), f = files.find((x) => x.type.startsWith('image/'));
   if (ck) useCheckpoint(ck);
   if (f) usePhoto(f, f.name);
 });
 document.addEventListener('paste', (e) => { const f = [...(e.clipboardData?.files || [])].find((x) => x.type.startsWith('image/')); if (f) usePhoto(f, 'Pasted image'); });
 
+// ---------- a kept copy of model.pt, in this page's own browser storage (origin private file system)
+const KEEP = /^moge3-(vitl|vitg)\.pt$/;
+async function storeDir() { try { return await navigator.storage.getDirectory(); } catch { return null; } }
+async function listStored() {
+  const d = await storeDir(), out = [];
+  if (!d) return out;
+  try { for await (const [name, h] of d.entries()) if (h.kind === 'file' && KEEP.test(name)) out.push({ name, arch: name.match(KEEP)[1], file: await h.getFile() }); } catch { /* not allowed here */ }
+  return out;
+}
+async function showStored() {
+  const list = await listStored();
+  $('stored').innerHTML = list.map((s) => `<div class="stored"><span>${ARCH[s.arch]} · ${gb(s.file.size)} GB · kept in this browser</span><button class="btn pri" data-use="${s.name}">Load it</button><button class="btn ghost" data-del="${s.name}">Remove</button></div>`).join('');
+  S.stored = list;
+  if (list.length || S.ckpt) { $('how').hidden = true; $('how-short').hidden = false; } else { $('how').hidden = false; $('how-short').hidden = true; }
+  if (list.length && !S.ready && !S.busy) setSrc('file');
+}
+$('stored').onclick = async (e) => {
+  const b = e.target.closest('button'); if (!b || S.busy) return;
+  if (b.dataset.use) { const s = S.stored.find((x) => x.name === b.dataset.use); if (s) useCheckpoint(s.file, true); }
+  else if (b.dataset.del) {
+    b.disabled = true; b.textContent = 'Removing…';
+    try { await (await storeDir()).removeEntry(b.dataset.del); $('m-status').className = 'status'; $('m-status').textContent = 'Removed the copy kept in this browser.'; }
+    catch (e) { if (e.name !== 'NotFoundError') { $('m-status').className = 'status err'; $('m-status').textContent = `The kept copy could not be removed: ${e.message}`; } }
+    await showStored(); syncRun();
+  }
+};
+async function keepCopy(file, arch) {
+  const d = await storeDir();
+  if (!d) throw new Error('this browser does not give the page a private file store');
+  const est = await navigator.storage.estimate?.().catch(() => null);
+  if (est && est.quota - est.usage < file.size * 1.02) throw new Error(`it needs ${gb(file.size)} GB and this browser allows ${gb(Math.max(est.quota - est.usage, 0))} GB more for this page`);
+  try { await navigator.storage.persist?.(); } catch { /* best effort */ }
+  const name = `moge3-${arch}.pt`, part = name + '.part';
+  const h = await d.getFileHandle(part, { create: true });
+  try {
+    if (!h.createWritable || !h.move) throw new Error('this browser cannot write large files to its private store');
+    const w = await h.createWritable();
+    const STEP = 64 << 20;
+    try {
+      for (let o = 0; o < file.size; o += STEP) {
+        await w.write(new Uint8Array(await file.slice(o, Math.min(o + STEP, file.size)).arrayBuffer()));
+        $('m-status').textContent = `Keeping a copy in this browser: ${gb(Math.min(o + STEP, file.size))} of ${gb(file.size)} GB`;
+      }
+      await w.close();
+    } catch (e) { try { await w.abort(); } catch { /* closed */ } throw e; }
+    await h.move(name);
+  } catch (e) {
+    try { await d.removeEntry(part); } catch { /* nothing left */ }
+    throw e;
+  }
+}
+
 // ---------- model worker
 function syncRun() {
   $('run').disabled = !S.ready || S.busy || !S.rgba;
+  // one signal action on screen: loading until a model is ready, then running
+  $('load').className = 'btn ' + (S.ready ? 'pri' : 'p');
+  $('run').className = 'btn ' + (S.ready ? 'p' : 'pri');
   const want = S.src === 'file' ? 'file:' + (S.ckpt ? S.ckpt.name + S.ckpt.size : '') : 'hosted';
   $('load').disabled = S.busy || (S.ready && S.model === want) || (S.src === 'file' && !S.ckpt);
   $('ep').disabled = S.busy;
   for (const b of $('src').children) b.disabled = S.busy;
+  for (const b of $('stored').querySelectorAll('button')) b.disabled = S.busy;
   $('ck-pick').classList.toggle('off', S.busy);
 }
 function setSrc(src) {
@@ -560,11 +812,13 @@ function setSrc(src) {
   syncRun();
 }
 $('src').onclick = (e) => { const b = e.target.closest('button'); if (b && !b.disabled) setSrc(b.dataset.s); };
-function useCheckpoint(f) {
+function useCheckpoint(f, stored = false) {
   if (S.busy) return;
-  S.ckpt = f;
-  $('ck-name').textContent = `${f.name} · ${(f.size / 1e9).toFixed(2)} GB`;
+  S.ckpt = f; S.ckptStored = stored;
+  $('ck-name').textContent = stored ? '' : `${f.name} · ${gb(f.size)} GB`;
+  $('how').hidden = true; $('how-short').hidden = false;
   setSrc('file');
+  if ($('w-model').hidden) openWin('model', true);
   startLoad();
 }
 $('ckpt').onchange = () => { const f = $('ckpt').files[0]; $('ckpt').value = ''; if (f) useCheckpoint(f); };
@@ -609,7 +863,7 @@ function onWorker(m) {
     S.arch = m.name;
     const what = `${m.name}, ${m.precision === 'fp32' ? 'full-precision official weights' : '8-bit weights'}`;
     $('m-info').textContent = m.ep === 'webgpu' ? `Loaded ${what} on WebGPU: ${m.gpu.name}.` : `Loaded ${what} on the CPU (WebAssembly, ${m.threads} thread${m.threads > 1 ? 's' : ''}). Each photo will take several minutes.`;
-    $('m-status').textContent = `Ready in ${m.seconds.toFixed(0)} s${m.precision === 'fp32' ? '' : `, ${m.cachedBytes ? 'weights partly or fully from cache' : `download took ${m.downloadSeconds.toFixed(0)} s`}`}.`;
+    $('m-status').textContent = `Ready in ${m.seconds.toFixed(0)} s${m.precision === 'fp32' ? (S.ckptStored ? ', from the copy kept in this browser' : '') : `, ${m.cachedBytes ? 'weights partly or fully from cache' : `download took ${m.downloadSeconds.toFixed(0)} s`}`}.`;
     for (const b of $('res').children) {
       const t = +b.dataset.t, need = bufferNeed(m, t);
       const off = m.ep === 'webgpu' && m.gpu && need > Math.min(m.gpu.maxBinding, m.gpu.maxBuffer);
@@ -619,6 +873,11 @@ function onWorker(m) {
     if ($('res').querySelector(`[data-t="${S.tokens}"]`).disabled) setTokens(Math.max(...[...$('res').children].filter((b) => !b.disabled).map((b) => +b.dataset.t), 1200));
     if (m.ep === 'wasm') { S.passes = 1; for (const x of $('passes').children) x.setAttribute('aria-pressed', +x.dataset.p === 1); }
     syncRun();
+    if (S.src === 'file' && !S.ckptStored && $('keep').checked && S.ckpt) {
+      const f = S.ckpt, done = $('m-status').textContent;
+      keepCopy(f, m.arch).then(() => { $('m-status').textContent = `${done} A copy is now kept in this browser.`; showStored(); })
+        .catch((e) => { $('m-status').textContent = `${done} No copy kept: ${/quota|space|pipe|write/i.test(e.message) ? `this browser would not store ${gb(f.size)} GB for this page (${e.message})` : e.message}. You can still choose the file each time.`; });
+    }
     if (S.rgba) run();
   } else if (m.type === 'stage') {
     const lis = $('stages').children, now = performance.now();
@@ -633,7 +892,7 @@ function onWorker(m) {
     for (const li of lis) if (li.classList.contains('on')) { li.classList.remove('on'); li.lastElementChild.textContent = secs(performance.now() - stageT); }
     $('r-status').textContent = `Done: ${m.W} × ${m.H}${m.W !== m.nativeW ? ` (from a ${m.nativeW} × ${m.nativeH} model map)` : ''}, ${nf.format(m.bh * m.bw)} tokens, ${S.arch}, in ${secs(m.time.total + m.time.post)}.`;
     S.photo = S.runPhoto || S.photo;
-    setResult({ ...m, sample: false });
+    setResult({ ...m, sample: false, arch: S.arch });
     S.photo = S.curPhoto;
     syncRun();
   } else if (m.type === 'error') workerError(m);
@@ -654,7 +913,9 @@ function run() {
   S.worker.postMessage({ type: 'run', rgba: copy.buffer, width: S.pw, height: S.ph, tokens: S.tokens, steps: S.passes, fovX: fov > 0 && fov < 180 ? fov : null, full }, [copy.buffer]);
 }
 $('run').onclick = run;
-if (!('gpu' in navigator)) $('ep').options[0].textContent = 'Auto: no WebGPU here, CPU';
+if (!('gpu' in navigator)) $('ep').options[0].textContent = 'Auto (CPU: no WebGPU)';
+layout();
+showStored();
 
 // ---------- sample shown at load
 (async () => {
