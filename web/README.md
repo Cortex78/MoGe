@@ -19,6 +19,10 @@ Two ways to get weights:
 
 The page cannot fetch `model.pt` from Hugging Face itself when it runs as a claude.ai
 artifact: that host's content security policy only lets the page reach its own server.
+Nor can the artifact host it: an artifact's uploaded files share a 1 GiB allowance, and
+the hosted 8-bit ViT-L already uses about 515 MB of it. The official ViT-L `model.pt`
+(1.5 GB) and ViT-G `model.pt` (5.0 GB) only fit with lower-precision weights, so they
+are never hosted.
 
 ## Interface
 
@@ -29,6 +33,29 @@ the top bar (views, windows), the readouts, the Model, Photo and Run windows, th
 window and the view bar with the depth scale. The 3D camera and the 2D maps are centred
 in whatever part of the workspace no panel covers. H hides every panel; on narrow
 screens the windows open one at a time as bottom sheets.
+
+## Export
+
+The Export window saves the result shown, at the refinement pass shown:
+
+- **Save view · PNG**: the 3D view or the 2D map on screen, at screen resolution.
+- **Save depth · TIFF**: depth in metres, 32-bit float, one strip, infinite where
+  there is no geometry.
+- **All results · ZIP**: the files `moge/scripts/infer.py` writes, at the output
+  size and full precision: `image.jpg`, `depth_vis.png`, `depth.exr` (channel `Y`),
+  `mask.png`, `points.exr` (R G B = x right, y down, z forward, metres), `normal.png`,
+  `fov.json`, `mesh.glb` and `pointcloud.ply`, plus `normal.exr`. The mesh is cut at
+  depth edges as the official script does (`depth_map_edge`, rtol 0.04), in OpenGL
+  axes, with the photo as texture.
+
+`app/export.js` holds the writers (uncompressed EXR, float TIFF, glTF binary, binary
+PLY, stored ZIP); they need no library. In a claude.ai artifact the page saves
+through the host's `downloads` capability, which usually asks the person to confirm
+each save; elsewhere it falls back to an ordinary download link.
+`tools/export_check.mjs` writes every export from the sample result and
+`tools/export_check.py` checks them against OpenCV, tifffile, trimesh and the
+pinned `utils3d_moge`: the EXR and TIFF maps read back bit-exact, and the mesh has
+the same vertices, faces, normals and texture coordinates as the official exporter.
 
 ## How it is split
 
@@ -127,6 +154,10 @@ node web/tools/run_node.mjs --ort <onnxruntime-web>/dist/ort.node.min.mjs --site
 # the same pipeline on the official checkpoint, at the photo's size, for comparison with PyTorch
 node web/tools/run_node.mjs --ort <onnxruntime-web>/dist/ort.node.min.mjs --site /home/user/build/site \
      --ckpt model.pt --rgb office.rgb --width 800 --height 532 --tokens 1200 --full 1 --dump /home/user/build/js_full
+# exports: write them from the sample result (colours: the photo at the sample's size, RGBA; texture: the same as PNG),
+# then check them against the official code path
+node web/tools/export_check.mjs /home/user/build/site/sample/office.txt colors.rgba texture.png /home/user/build/export
+python -I web/tools/export_check.py /home/user/build/site/sample/office.txt colors.rgba /home/user/build/export
 ```
 
 Serve `site/` from any static host (or `python -m http.server`) on HTTPS or localhost:

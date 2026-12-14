@@ -178,10 +178,18 @@ table{border-collapse:collapse;font-size:13px;width:100%}
 th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--ln);vertical-align:top}
 th{font:500 10px/1.3 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--ink3)}
 td.n,th.n{text-align:right;white-space:nowrap;font-family:var(--mono);font-size:12px}
+/* export window */
+#w-export{bottom:auto;max-height:calc(100% - var(--tb) - 2 * var(--g));width:min(460px,calc(100% - var(--dock) - 4 * var(--g)))}
+.xlist{display:grid;gap:0;margin:6px 0 12px;border-top:1px solid var(--ln)}
+.xlist label{display:grid;grid-template-columns:15px minmax(0,1fr) auto;gap:2px 10px;align-items:center;padding:7px 0;border-bottom:1px solid var(--ln);cursor:pointer}
+.xlist code{font:500 12px/1.3 var(--mono);color:var(--ink)}
+.xlist small{grid-column:2;font-size:12.5px;line-height:1.35;color:var(--ink2)}
+.xlist em{grid-row:1;grid-column:3;font:500 11px/1 var(--mono);font-style:normal;color:var(--ink3);white-space:nowrap}
+.xrow{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 .credit{font-size:12.5px;color:var(--ink3);border-top:1px solid var(--ln);padding-top:12px;margin-top:16px}
 
 /* panels hidden: only the brand bar and a way back */
-body.bare #dock,body.bare #readout,body.bare #viewbar,body.bare #w-info,body.bare #wins,body.bare #badge{display:none!important}
+body.bare #dock,body.bare #readout,body.bare #viewbar,body.bare #w-info,body.bare #w-export,body.bare #wins,body.bare #badge{display:none!important}
 
 @media (max-width:899px){
   :root{--g:8px}
@@ -198,6 +206,7 @@ body.bare #dock,body.bare #readout,body.bare #viewbar,body.bare #w-info,body.bar
   .dock{z-index:150;top:auto;left:var(--g);right:var(--g);bottom:var(--g);width:auto;max-height:62%;margin:0;padding:0}
   .viewbar{left:var(--g)}
   .info{top:auto;left:var(--g);width:auto;max-height:72%}
+  #w-export{top:auto;bottom:var(--g);width:auto}
   #wins>button{padding:0 7px}
   .readout,.viewbar{right:var(--g)}
 }
@@ -238,8 +247,8 @@ body.bare #dock,body.bare #readout,body.bare #viewbar,body.bare #w-info,body.bar
     <div class="body">
       <p id="m-info">Not loaded yet. Choose the weights, then load them.</p>
       <span class="seg wide" id="src">
-        <button data-s="hosted" aria-pressed="true">Hosted ViT-L</button>
-        <button data-s="file" aria-pressed="false">Official model.pt</button>
+        <button data-s="hosted" aria-pressed="true">Hosted ViT-L · 8-bit</button>
+        <button data-s="file" aria-pressed="false">Official model.pt · full</button>
       </span>
       <p class="note" id="src-hosted" style="margin-top:10px">About 540 MB of 8-bit weights, downloaded once and kept by your browser.</p>
       <div id="src-file" hidden>
@@ -292,6 +301,22 @@ body.bare #dock,body.bare #readout,body.bare #viewbar,body.bare #w-info,body.bar
   </section>
 </aside>
 
+<section class="fl info ticks" id="w-export" aria-labelledby="h-export" hidden>
+  <header class="band"><h2 id="h-export">Export</h2><button class="x" data-w="export" aria-label="Close the export window" title="Close the export window">×</button></header>
+  <div class="body">
+    <p class="note" id="x-what">No result yet.</p>
+    <div class="xrow">
+      <button class="btn" id="x-view">Save view · PNG</button>
+      <button class="btn" id="x-tiff" title="Metric depth at full resolution, 32-bit float, infinite where there is no geometry">Save depth · TIFF</button>
+    </div>
+    <div class="slab">All results · ZIP</div>
+    <p class="note">The files the official MoGe script writes, from the result shown, at full resolution and full precision. EXR, GLB and PLY files travel inside the ZIP.</p>
+    <div class="xlist" id="x-items"></div>
+    <button class="btn pri" id="x-zip" style="width:100%">Save ZIP</button>
+    <div class="status" id="x-status"></div>
+  </div>
+</section>
+
 <section class="fl info ticks" id="w-info" aria-labelledby="h-info" hidden>
   <header class="band"><h2 id="h-info">About this port</h2><button class="x" data-w="info" aria-label="Close the about window" title="Close the about window">×</button></header>
   <div class="body">
@@ -337,6 +362,7 @@ body.bare #dock,body.bare #readout,body.bare #viewbar,body.bare #w-info,body.bar
     <button class="btn" id="reset">Orbit view</button>
     <button class="btn" id="camview">Camera viewpoint</button>
     <button class="btn" id="clear-m" hidden>Clear measurement</button>
+    <button class="btn" id="save-view" title="Save what the view shows, at full resolution, as a PNG">Save view</button>
   </div>
   <div class="scale" id="scale">
     <div id="ptr"></div>
@@ -348,11 +374,13 @@ body.bare #dock,body.bare #readout,body.bare #viewbar,body.bare #w-info,body.bar
 
 <script type="module">
 import { tokenGrid, depthEdges, bufferNeed } from './moge3.js';
+import { exr, tiffF32, depthMapEdge, pointMap, meshFromMap, plyPoints, glb, zipStore } from './export.js';
 {
 const $ = (id) => document.getElementById(id);
 const nf = new Intl.NumberFormat();
 const TABS = [['3d', '3D'], ['depth', 'Depth'], ['normal', 'Normals'], ['mask', 'Mask'], ['refine', 'Refinement'], ['photo', 'Photo']];
-const WINS = [['model', 'Model'], ['photo', 'Photo'], ['run', 'Run'], ['info', 'About']];
+const WINS = [['model', 'Model'], ['photo', 'Photo'], ['run', 'Run'], ['export', 'Export'], ['info', 'About']];
+const RIGHT = ['export', 'info'];  // the right-hand windows share one place
 const RES = [['Low', 1200], ['Medium', 1800], ['High', 2400], ['Ultra', 3600], ['Extreme', 6400], ['Max', 10000]];
 const TRAINED = 3600, MAXPX = 4096, MAX3D = 3e6;
 const ARCH = { vitl: 'ViT-Large', vitg: 'ViT-Giant' };
@@ -410,6 +438,8 @@ $('clear-m').onclick = () => { S.measure = []; drawOverlay(); };
 function openWin(k, on) {
   $('w-' + k).hidden = !on;
   if (on && narrow.matches) for (const [o] of WINS) if (o !== k) $('w-' + o).hidden = true;  // phones: one sheet at a time
+  if (on && RIGHT.includes(k)) for (const o of RIGHT) if (o !== k) $('w-' + o).hidden = true;
+  if (on && k === 'export') syncExport();
   if (on) document.body.classList.remove('bare');
   syncWins(); layout();
 }
@@ -430,9 +460,9 @@ $('bare').onclick = toggleBare;
 document.addEventListener('keydown', (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
   if (e.key === 'h' || e.key === 'H') toggleBare();
-  else if (e.key === 'Escape' && !$('w-info').hidden) openWin('info', false);
+  else if (e.key === 'Escape') { for (const k of RIGHT) if (!$('w-' + k).hidden) openWin(k, false); }
 });
-for (const [k] of WINS) $('w-' + k).hidden = narrow.matches || k === 'info';
+for (const [k] of WINS) $('w-' + k).hidden = narrow.matches || RIGHT.includes(k);
 syncWins();
 narrow.addEventListener('change', () => { if (narrow.matches) for (const [k] of WINS) $('w-' + k).hidden = true; else for (const k of ['model', 'photo', 'run']) $('w-' + k).hidden = false; syncWins(); layout(); });
 
@@ -442,8 +472,8 @@ function layout() {
   const dockOpen = !bare && !narrow.matches && ['model', 'photo', 'run'].some((k) => !$('w-' + k).hidden);
   de.setProperty('--tb', tb + 'px');
   de.setProperty('--dl', (dockOpen ? 2 * g + $('dock').offsetWidth : g) + 'px');
-  const infoOpen = !bare && !narrow.matches && !$('w-info').hidden;
-  const dl = dockOpen ? 2 * g + $('dock').offsetWidth : g, dr = infoOpen ? 2 * g + $('w-info').offsetWidth : g;
+  const right = bare || narrow.matches ? null : RIGHT.map((k) => $('w-' + k)).find((w) => !w.hidden) || null;
+  const dl = dockOpen ? 2 * g + $('dock').offsetWidth : g, dr = right ? 2 * g + right.offsetWidth : g;
   de.setProperty('--dr', dr + 'px');
   $('readout').classList.toggle('two', W - dl - dr < 640);
   const f = { l: g, t: tb + g, r: g, b: g };
@@ -451,7 +481,7 @@ function layout() {
     f.t = $('readout').getBoundingClientRect().bottom + g;
     f.b = H - $('viewbar').getBoundingClientRect().top + g;
     if (dockOpen) f.l = $('dock').getBoundingClientRect().right + g;
-    if (!$('w-info').hidden && !narrow.matches) f.r = W - $('w-info').getBoundingClientRect().left + g;
+    if (right) f.r = W - right.getBoundingClientRect().left + g;
   }
   if (W - f.l - f.r < 160) f.l = f.r = g;
   if (H - f.t - f.b < 120) f.b = g;
@@ -460,7 +490,7 @@ function layout() {
   fit3d();
 }
 const layRO = new ResizeObserver(() => layout());
-for (const id of ['top', 'readout', 'viewbar', 'dock', 'w-info']) layRO.observe($(id));
+for (const id of ['top', 'readout', 'viewbar', 'dock', 'w-info', 'w-export']) layRO.observe($(id));
 addEventListener('resize', layout);
 
 function setTab(k) {
@@ -531,31 +561,37 @@ function bars() {
 
 // ---------- 2D views
 const flat = $('flat'), ov = $('ov');
-function draw2d() {
-  const R = S.R, s = S.step, { W, H, n } = R;
-  flat.width = W; flat.height = H;
-  const ctx = flat.getContext('2d'), img = ctx.createImageData(W, H), o = img.data, c = R.colors, v = validOf(s, false), d = R.depth[s];
-  if (S.tab === 'photo') o.set(c);
-  else if (S.tab === 'depth') {
+// one map as an image at the result's full resolution: 'photo', 'depth', 'normal', 'mask', 'refine' or 'binmask'
+function mapImage(kind, s = S.step) {
+  const R = S.R, { W, H, n } = R;
+  const img = new ImageData(W, H), o = img.data, c = R.colors, v = validOf(s, false), d = R.depth[s];
+  if (kind === 'photo') o.set(c);
+  else if (kind === 'binmask') { for (let i = 0; i < n; i++) { o[4 * i] = o[4 * i + 1] = o[4 * i + 2] = v[i] ? 255 : 0; o[4 * i + 3] = 255; } }
+  else if (kind === 'depth') {
     const a = 1 / R.hi, b = 1 / R.lo - 1 / R.hi;
     for (let i = 0; i < n; i++) if (v[i]) { ramp((1 / d[i] - a) / b, o, 4 * i); o[4 * i + 3] = 255; }
-  } else if (S.tab === 'normal') {
+  } else if (kind === 'normal') {
     const nm = R.normal;
     for (let i = 0; i < n; i++) if (R.maskBin[i]) { o[4 * i] = (nm[3 * i] * 0.5 + 0.5) * 255; o[4 * i + 1] = (-nm[3 * i + 1] * 0.5 + 0.5) * 255; o[4 * i + 2] = (-nm[3 * i + 2] * 0.5 + 0.5) * 255; o[4 * i + 3] = 255; }
-  } else if (S.tab === 'mask') {
+  } else if (kind === 'mask') {
     for (let i = 0; i < n; i++) {
       const k = 4 * i;
       if (R.maskBin[i]) { o[k] = c[k]; o[k + 1] = c[k + 1]; o[k + 2] = c[k + 2]; }
       else { const g = (c[k] + c[k + 1] + c[k + 2]) / 3; o[k] = 0.45 * g + 127; o[k + 1] = 0.45 * g + 25; o[k + 2] = 0.45 * g + 76; }
       o[k + 3] = 255;
     }
-  } else if (S.tab === 'refine') {
+  } else if (kind === 'refine') {
     const d0 = R.depth[0], rel = new Float32Array(n), vals = [];
     for (let i = 0; i < n; i++) if (v[i] && d0[i] > 0) { rel[i] = Math.abs(d[i] / d0[i] - 1); if (i % 3 === 0) vals.push(rel[i]); }
     R.refMax = Math.max(vals.length ? quantile(vals, [0.99])[0] : 0, 1e-4);
     for (let i = 0; i < n; i++) if (v[i]) { HEAT(rel[i] / R.refMax, o, 4 * i); o[4 * i + 3] = 255; }
   }
-  ctx.putImageData(img, 0, 0);
+  return img;
+}
+function draw2d() {
+  const R = S.R, { W, H } = R;
+  flat.width = W; flat.height = H;
+  flat.getContext('2d').putImageData(mapImage(S.tab), 0, 0);
   ov.setAttribute('viewBox', `0 0 ${W} ${H}`);
   drawOverlay();
 }
@@ -711,6 +747,7 @@ function show() {
   readout();
   if (three) { if (renderer) { build3d(); draw3d(); } } else draw2d();
   drawScale(); pointer(null);
+  syncExport();
 }
 
 // ---------- photo input
@@ -721,7 +758,7 @@ async function usePhoto(blob, name) {
   const c = document.createElement('canvas'); c.width = w; c.height = h;
   const x = c.getContext('2d', { willReadFrequently: true }); x.imageSmoothingQuality = 'high'; x.drawImage(bmp, 0, 0, w, h);
   S.rgba = x.getImageData(0, 0, w, h).data; S.pw = w; S.ph = h;
-  S.photo = c; S.curPhoto = c;
+  S.photo = c; S.curPhoto = c; S.photoName = name;
   $('thumb').src = c.toDataURL('image/jpeg', 0.7);
   $('thumb-l').textContent = `${name} · ${w} × ${h}${k < 1 ? ` (scaled from ${bmp.width} × ${bmp.height})` : ''}`;
   resNote();
@@ -892,7 +929,7 @@ function onWorker(m) {
     for (const li of lis) if (li.classList.contains('on')) { li.classList.remove('on'); li.lastElementChild.textContent = secs(performance.now() - stageT); }
     $('r-status').textContent = `Done: ${m.W} × ${m.H}${m.W !== m.nativeW ? ` (from a ${m.nativeW} × ${m.nativeH} model map)` : ''}, ${nf.format(m.bh * m.bw)} tokens, ${S.arch}, in ${secs(m.time.total + m.time.post)}.`;
     S.photo = S.runPhoto || S.photo;
-    setResult({ ...m, sample: false, arch: S.arch });
+    setResult({ ...m, sample: false, arch: S.arch, name: S.runName });
     S.photo = S.curPhoto;
     syncRun();
   } else if (m.type === 'error') workerError(m);
@@ -907,7 +944,7 @@ function run() {
   $('r-status').className = 'status';
   const [bh, bw] = tokenGrid(S.ph, S.pw, S.tokens);
   $('r-status').textContent = `Running at ${16 * bw} × ${16 * bh}${full ? `, output ${S.pw} × ${S.ph}` : ''}${S.ep === 'webgpu' ? '. The first run also compiles GPU shaders, so later runs are faster.' : '.'}`;
-  S.runPhoto = S.photo;
+  S.runPhoto = S.photo; S.runName = S.photoName;
   const copy = new Uint8ClampedArray(S.rgba);
   stageT = performance.now();
   S.worker.postMessage({ type: 'run', rgba: copy.buffer, width: S.pw, height: S.ph, tokens: S.tokens, steps: S.passes, fovX: fov > 0 && fov < 180 ? fov : null, full }, [copy.buffer]);
@@ -916,6 +953,150 @@ $('run').onclick = run;
 if (!('gpu' in navigator)) $('ep').options[0].textContent = 'Auto (CPU: no WebGPU)';
 layout();
 showStored();
+
+// ---------- saving results (the viewer's own browser saves them; nothing is uploaded)
+const EXPORTS = [
+  ['image.jpg', 'The photo at the output size'],
+  ['depth_vis.png', 'Depth, coloured as in the depth view'],
+  ['depth.exr', 'Depth in metres, 32-bit float, infinite where there is no geometry'],
+  ['mask.png', 'Where the model found geometry'],
+  ['points.exr', 'Point map, 32-bit float metres; R G B = x right, y down, z forward'],
+  ['normal.png', 'Normals, coloured'],
+  ['normal.exr', 'Normals, 32-bit float, same axes as the points'],
+  ['fov.json', 'Field of view and camera intrinsics'],
+  ['mesh.glb', 'Textured mesh, cut at depth edges like the official exporter; OpenGL axes'],
+  ['pointcloud.ply', 'The mesh vertices as coloured points with normals'],
+];
+$('x-items').innerHTML = EXPORTS.map(([f, d]) => `<label><input type="checkbox" data-f="${f}" checked><code>${f}</code><em id="sz-${f.replace('.', '-')}"></em><small>${d}</small></label>`).join('');
+const mbs = (b) => (b >= 1e9 ? (b / 1e9).toFixed(2) + ' GB' : b >= 1e6 ? (b / 1e6).toFixed(b >= 1e8 ? 0 : 1) + ' MB' : Math.max(1, Math.round(b / 1e3)) + ' kB');
+const stemOf = (name) => (String(name || 'photo').replace(/\.[^.]+$/, '').replace(/[^\w.-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'photo');
+const tick = () => new Promise((r) => setTimeout(r, 0));
+function exportSizes() {
+  const R = S.R, n = R.n, v = validOf(S.step, false);
+  let nv = 0; for (let i = 0; i < n; i++) nv += v[i];
+  return { 'image.jpg': n * 0.3, 'depth_vis.png': n * 1.2, 'depth.exr': 4 * n + 16 * R.H, 'mask.png': n * 0.03, 'points.exr': 12 * n + 16 * R.H, 'normal.png': n * 1.5,
+    'normal.exr': 12 * n + 16 * R.H, 'fov.json': 600, 'mesh.glb': nv * 56 + n * 2, 'pointcloud.ply': nv * 28 };
+}
+function syncExport() {
+  const R = S.R, busy = !!S.exporting;
+  for (const id of ['x-view', 'x-tiff', 'x-zip', 'save-view']) $(id).disabled = !R || busy || S.saveOff;
+  if (!R || $('w-export').hidden) return;
+  const model = R.sample ? 'ViT-L 8-bit' : (R.arch || 'ViT-L');
+  $('x-what').textContent = `${R.sample ? 'Precomputed sample' : 'Your photo'} · ${model} · ${nf.format(R.tokens)} tokens · ${S.step ? `refinement pass ${S.step} of ${R.steps}` : 'no refinement'} · ${R.W} × ${R.H} px`;
+  const sz = exportSizes();
+  let total = 0;
+  for (const box of $('x-items').querySelectorAll('input')) { const f = box.dataset.f; $('sz-' + f.replace('.', '-')).textContent = '≈ ' + mbs(sz[f]); if (box.checked) total += sz[f]; }
+  $('x-zip').textContent = total ? `Save ZIP · ≈ ${mbs(total)}` : 'Save ZIP';
+  if (!S.exporting && !$('x-zip').disabled) $('x-zip').disabled = !total;
+}
+$('x-items').onchange = syncExport;
+syncExport();
+const imageBlob = (img, type = 'image/png', q) => new Promise((res, rej) => {
+  const c = document.createElement('canvas'); c.width = img.width; c.height = img.height;
+  c.getContext('2d').putImageData(img, 0, 0);
+  c.toBlob((b) => (b ? res(b) : rej(new Error('the browser could not encode the image'))), type, q);
+});
+// The claude.ai frame refuses ordinary downloads: there the page asks the viewer through the downloads capability.
+// Served anywhere else, a plain download link does the job.
+async function saveBlob(filename, data) {
+  if (window.claude?.use) {
+    const dl = await window.claude.use('downloads');
+    if (!dl) { S.saveOff = true; syncExport(); throw Object.assign(new Error('Saving files is not available in this view.'), { code: 'unavailable' }); }
+    return dl.save({ filename, data });
+  }
+  const a = document.createElement('a'), url = URL.createObjectURL(data);
+  a.href = url; a.download = filename; document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 120000);
+  return { status: 'saved' };
+}
+function saveError(e) {
+  const c = e && typeof e.code === 'string' ? e.code : ''; // DOMExceptions carry numeric codes
+  if (c === 'declined') return 'Not saved: the save was declined.';
+  if (c === 'rate_limited') return 'Another save is waiting for an answer; try again in a moment.';
+  if (c === 'too_large') return 'This file is too large for where it was going; leave some files out of the ZIP.';
+  if (c === 'rejected_extension' || c === 'extension_not_enabled') return 'This file type cannot be saved in this view.';
+  if (c === 'host_unavailable' || c === 'unavailable' || c === 'not_granted' || c === 'capability_disabled' || c === 'capability_removed' ||
+      (c && !['bad_request', 'transform_error'].includes(c))) {
+    S.saveOff = true;
+    return c === 'host_unavailable' ? 'This app cannot save files: open the page in a browser or on a computer to save it.' : 'Saving files is not available in this view.';
+  }
+  return 'Not saved: ' + (e && e.message || e);
+}
+async function exporting(job) {
+  if (!S.R || S.exporting) return;
+  S.exporting = true; syncExport();
+  const st = $('x-status'); st.className = 'status';
+  const note = (t) => { st.textContent = t; $('hint').textContent = t; };
+  try {
+    const [name, blob] = await job(note);
+    note(`Waiting for the save of ${name} (${mbs(blob.size)})…`);
+    const r = await saveBlob(name, blob);
+    note(r && r.status === 'delivered' ? `${name} handed over.` : `Saved ${name} (${mbs(blob.size)}).`);
+  } catch (e) {
+    st.className = 'status err'; st.textContent = saveError(e); $('hint').textContent = st.textContent;
+  } finally { S.exporting = false; syncExport(); }
+}
+async function viewPng() {
+  const R = S.R, base = `moge3-${stemOf(R.name)}`;
+  if (S.tab === '3d') {
+    if (!renderer) throw new Error('the 3D view is not running here');
+    renderer.render(scene, cam);
+    const b = await new Promise((res) => $('gl').toBlob(res, 'image/png'));
+    if (!b) throw new Error('the browser could not encode the 3D view');
+    return [`${base}-3d.png`, b];
+  }
+  return [`${base}-${S.tab}${S.tab === 'refine' ? '-pass' + S.step : ''}.png`, await imageBlob(mapImage(S.tab))];
+}
+$('x-view').onclick = $('save-view').onclick = () => exporting(async (note) => { note('Encoding the view…'); await tick(); return viewPng(); });
+$('x-tiff').onclick = () => exporting(async (note) => {
+  const R = S.R, s = S.step;
+  note('Writing the depth TIFF…'); await tick();
+  const { dep } = pointMap({ W: R.W, H: R.H, depth: R.depth[s], K: R.intrinsics[s], valid: validOf(s, false) });
+  return [`moge3-${stemOf(R.name)}-depth.tiff`, tiffF32(R.W, R.H, dep)];
+});
+$('x-zip').onclick = () => exporting(async (note) => {
+  const R = S.R, s = S.step, { W, H, n } = R, valid = validOf(s, false), K = R.intrinsics[s];
+  const chosen = [...$('x-items').querySelectorAll('input:checked')].map((b) => b.dataset.f);
+  const { pts, dep } = pointMap({ W, H, depth: R.depth[s], K, valid });
+  const chan = (src, k, none) => { const a = new Float32Array(n); for (let i = 0; i < n; i++) a[i] = valid[i] ? src[3 * i + k] : none; return a; };
+  let mesh = null, png = null;
+  const meshOf = async () => {
+    if (mesh) return mesh;
+    note('Building the mesh…'); await tick();
+    const edge = depthMapEdge(dep, valid, H, W, 0.04), keep = new Uint8Array(n);
+    for (let i = 0; i < n; i++) keep[i] = valid[i] && !edge[i] ? 1 : 0;
+    return (mesh = meshFromMap({ W, H, pts, keep, normal: R.normal, colors: R.colors }));
+  };
+  const files = [];
+  for (const [k, f] of chosen.entries()) {
+    note(`Writing ${f} (${k + 1} of ${chosen.length})…`); await tick();
+    let d;
+    if (f === 'image.jpg') d = await imageBlob(mapImage('photo', s), 'image/jpeg', 0.95);
+    else if (f === 'depth_vis.png') d = await imageBlob(mapImage('depth', s));
+    else if (f === 'depth.exr') d = exr(W, H, [['Y', dep]]);
+    else if (f === 'mask.png') d = await imageBlob(mapImage('binmask', s));
+    else if (f === 'points.exr') d = exr(W, H, [['R', chan(pts, 0, Infinity)], ['G', chan(pts, 1, Infinity)], ['B', chan(pts, 2, Infinity)]]);
+    else if (f === 'normal.png') d = await imageBlob(mapImage('normal', s));
+    else if (f === 'normal.exr') d = exr(W, H, [['R', chan(R.normal, 0, 0)], ['G', chan(R.normal, 1, 0)], ['B', chan(R.normal, 2, 0)]]);
+    else if (f === 'fov.json') {
+      const fv = R.fov[s];
+      d = new Blob([JSON.stringify({
+        fov_x: fv.x, fov_y: fv.y, width: W, height: H,
+        intrinsics: [[K[0], K[1], K[2]], [K[3], K[4], K[5]], [K[6], K[7], K[8]]],
+        intrinsics_pixels: [[K[0] * W, 0, K[2] * W], [0, K[4] * H, K[5] * H], [0, 0, 1]],
+        model: R.sample ? 'MoGe-3 ViT-L, 8-bit (precomputed sample)' : `MoGe-3 ${R.arch || 'ViT-L'}`,
+        tokens: R.tokens, refinement_pass: s, units: 'metres',
+        note: 'intrinsics are normalized by the image width and height, as MoGe returns them',
+      }, null, 2)], { type: 'application/json' });
+    } else if (f === 'mesh.glb') {
+      png = png || new Uint8Array(await (await imageBlob(mapImage('photo', s))).arrayBuffer());
+      d = glb(await meshOf(), png);
+    } else if (f === 'pointcloud.ply') d = plyPoints(await meshOf());
+    files.push({ name: f, parts: [d] });
+  }
+  const zip = await zipStore(files, (k, f) => note(`Packing ${f} (${k + 1} of ${files.length})…`));
+  return [`moge3-${stemOf(R.name)}${s < R.steps ? '-pass' + s : ''}.zip`, zip];
+});
 
 // ---------- sample shown at load
 (async () => {
@@ -932,7 +1113,7 @@ showStored();
     for (let i = 0; i < 3 * n; i++) normal[i] = ni[i] / 127;
     await usePhoto(jpg, 'Office scene, an example image from the MoGe repository');
     $('thumb-l').textContent = 'Office scene, an example image from the MoGe repository';
-    setResult({ ...h, depth, maskBin, normal, sample: true });
+    setResult({ ...h, depth, maskBin, normal, sample: true, name: 'office' });
   } catch (e) {
     $('hint').textContent = 'The sample result could not be loaded; load the model and choose a photo';
   }
